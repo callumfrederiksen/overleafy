@@ -245,8 +245,9 @@ export class PdfViewer {
   }
 
   /** Highlights SyncTeX boxes and scrolls the first one into view. */
-  showSync(boxes: SyncBox[]): void {
+  showSync(raw: SyncBox[]): void {
     this.clearHighlights();
+    const boxes = mergeSyncBoxes(raw);
     if (!boxes.length) return;
     for (const box of boxes) {
       const slot = this.slots[box.page - 1];
@@ -316,6 +317,38 @@ export class PdfViewer {
       </filter>`;
     this.el.style.setProperty("--pdf-filter", `url(#${FILTER_ID})`);
   }
+}
+
+/** A line of body text is about this tall, in PDF points. */
+const LINE_HEIGHT_PT = 12;
+/** Merged boxes taller than this are page-level records, not one line. */
+const MAX_MERGED_HEIGHT_PT = 120;
+
+/**
+ * SyncTeX reports several thin boxes per source line, some with zero width
+ * or height. Merge them into one rectangle per page, giving zero-height
+ * boxes the height of a text line; if the union is implausibly tall (a
+ * line matching page furniture), keep only the first box.
+ */
+export function mergeSyncBoxes(boxes: SyncBox[]): SyncBox[] {
+  const byPage = new Map<number, SyncBox[]>();
+  for (const box of boxes) {
+    const height = box.height > 0 ? box.height : LINE_HEIGHT_PT;
+    const y = box.height > 0 ? box.y : box.y - LINE_HEIGHT_PT * 0.8;
+    const list = byPage.get(box.page) ?? [];
+    list.push({ ...box, y, height });
+    byPage.set(box.page, list);
+  }
+  const merged: SyncBox[] = [];
+  for (const [page, list] of byPage) {
+    const left = Math.min(...list.map((b) => b.x));
+    const top = Math.min(...list.map((b) => b.y));
+    const right = Math.max(...list.map((b) => b.x + b.width));
+    const bottom = Math.max(...list.map((b) => b.y + b.height));
+    if (bottom - top > MAX_MERGED_HEIGHT_PT) merged.push(list[0]);
+    else merged.push({ page, x: left, y: top, width: right - left, height: bottom - top });
+  }
+  return merged;
 }
 
 function parseColor(value: string): [number, number, number] | null {
