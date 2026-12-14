@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 
 // The UI is plain web tech: inside Tauri it talks to the Rust core over IPC,
@@ -13,5 +14,8 @@ export default defineConfig({
     target: "es2022",
     outDir: "dist",
     chunkSizeWarningLimit: 2000,
+  },
+  test: {
+    environment: "happy-dom",
   },
 });
