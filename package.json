@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "node dev-server/server.mjs & vite; kill %1",
+    "dev": "node dev-server/server.mjs & vite",
     "dev:ui": "vite",
     "dev:backend": "node dev-server/server.mjs",
     "build": "tsc --noEmit && vite build",
