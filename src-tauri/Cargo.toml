@@ -1,0 +1,22 @@
+[package]
+name = "overleafy"
+version = "0.1.0"
+description = "A LaTeX editor that runs as its own desktop session"
+edition = "2021"
+rust-version = "1.77"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["process", "fs", "sync", "macros", "rt-multi-thread", "io-util", "time"] }
+libc = "0.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
