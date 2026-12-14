@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Overleafy
+Comment=Write LaTeX, compile it, see the PDF. Nothing else.
+Exec=/usr/bin/overleafy-session
+TryExec=/usr/bin/overleafy-session
+Type=Application
+DesktopNames=Overleafy

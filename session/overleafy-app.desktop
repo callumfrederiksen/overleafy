@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Overleafy
+GenericName=LaTeX Editor
+Comment=Write LaTeX, compile it, see the PDF
+Exec=overleafy %f
+Icon=overleafy
+Terminal=false
+Type=Application
+Categories=Office;Publishing;TextEditor;
+MimeType=text/x-tex;

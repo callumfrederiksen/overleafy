@@ -1,0 +1,27 @@
+#!/bin/sh
+# Starts Overleafy as the whole desktop. cage is a Wayland kiosk
+# compositor: it shows exactly one app, full screen, and the session ends
+# when that app quits (Ctrl+Q in Overleafy logs out).
+#
+# Installed as /usr/bin/overleafy-session and launched from
+# /usr/share/wayland-sessions/overleafy.desktop.
+
+export XDG_CURRENT_DESKTOP=Overleafy
+export XDG_SESSION_DESKTOP=overleafy
+export XDG_SESSION_TYPE=wayland
+export GDK_BACKEND=wayland
+# Blank windows on some GPUs and VMs otherwise; see src-tauri/src/main.rs.
+export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
+
+# Use the system keyboard layout (set with `localectl set-x11-keymap`),
+# since there is no desktop to configure it in.
+if [ -z "${XKB_DEFAULT_LAYOUT:-}" ] && command -v localectl >/dev/null 2>&1; then
+  layout=$(localectl status 2>/dev/null | sed -n 's/^ *X11 Layout: *//p')
+  variant=$(localectl status 2>/dev/null | sed -n 's/^ *X11 Variant: *//p')
+  [ -n "$layout" ] && export XKB_DEFAULT_LAYOUT="$layout"
+  [ -n "$variant" ] && export XKB_DEFAULT_VARIANT="$variant"
+fi
+
+# -d: let the app draw no decorations; -s: allow Ctrl+Alt+F1..F12 to
+# switch virtual terminals.
+exec cage -d -s -- /usr/bin/overleafy "$@"
