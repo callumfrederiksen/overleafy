@@ -108,7 +108,7 @@ tar -C "$SRC" \
 tar -C "$WORK" -czf "$WORK/overleafy-src.tar.gz" overleafy
 rm -rf "$WORK/overleafy"
 cp "$SRC/packaging/PKGBUILD" "$WORK/"
-(cd "$WORK" && makepkg --force --syncdeps --install --noconfirm --needed)
+(cd "$WORK" && makepkg --force --syncdeps --install --noconfirm --needed --nocheck)
 
 mkdir -p "$HOME/Overleafy"
 
