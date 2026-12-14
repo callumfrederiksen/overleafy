@@ -22,6 +22,10 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 button {
   font: inherit;
   color: inherit;
@@ -190,6 +194,10 @@ button {
 
 .compile-status[data-state="warning"] {
   color: var(--warning);
+}
+
+.compile-status:empty {
+  display: none;
 }
 
 .compile-status[data-state="busy"],
@@ -389,6 +397,10 @@ button {
   grid-template-columns: 340px minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   background: var(--background);
+}
+
+.overlay:focus {
+  outline: none;
 }
 
 .overlay-header {
