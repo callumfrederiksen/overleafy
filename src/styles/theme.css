@@ -1,0 +1,91 @@
+/*
+ * Overleafy theme tokens: the one file that drives every colour, font and
+ * size in the UI. A theme is all or nothing: dark mode makes every surface
+ * dark and inverts the PDF page; light mode makes every surface light and
+ * keeps the page white. To ship your own theme, copy one block and change
+ * the values; nothing else in the UI hard-codes a colour.
+ */
+
+:root {
+  /* Type */
+  --font-ui: "Inter Variable", "Inter", system-ui, sans-serif;
+  --font-code: "JetBrains Mono", "Iosevka", ui-monospace, monospace;
+  --size-ui: 13px;
+  --size-code: 15px;
+  --line-code: 26px;
+
+  /* Spacing (4 px grid) and shape */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --radius: 6px;
+  --radius-small: 4px;
+  --topbar-height: 44px;
+  --gutter-width: 56px;
+
+  /* Motion: 120 ms or less */
+  --motion: 120ms;
+}
+
+:root,
+[data-theme="dark"] {
+  --background: #14161a;
+  --surface: #1c1f24;
+  --border: #2a2e35;
+  --text: #e6e6e3;
+  --muted: #8a9099;
+  --gutter: #4a505a;
+  --accent: #7aa2f7;
+  --success: #9ece6a;
+  --warning: #e0af68;
+  --error: #f7768e;
+
+  --pdf-pane: #0f1115;
+  --pdf-page: #1b1d21;
+  --pdf-text: #e6e6e3;
+  /* 1 inverts the rendered page (white paper becomes --pdf-page). */
+  --pdf-invert: 1;
+
+  /* Tints, written out so a theme can tune them without colour maths. */
+  --active-line: rgba(122, 162, 247, 0.1);
+  --selection: rgba(122, 162, 247, 0.25);
+  --sync-highlight: rgba(122, 162, 247, 0.22);
+  --error-tint: rgba(247, 118, 142, 0.12);
+  --warning-tint: rgba(224, 175, 104, 0.12);
+  --diff-add: rgba(158, 206, 106, 0.12);
+  --diff-remove: rgba(247, 118, 142, 0.12);
+  --scrim: rgba(10, 11, 13, 0.6);
+
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --background: #fafaf7;
+  --surface: #ffffff;
+  --border: #e3e3de;
+  --text: #1b1d21;
+  --muted: #6b7079;
+  --gutter: #b5b8be;
+  --accent: #2f5bd3;
+  --success: #2e7d32;
+  --warning: #b26a00;
+  --error: #c62828;
+
+  --pdf-pane: #efefea;
+  --pdf-page: #ffffff;
+  --pdf-text: #1b1d21;
+  --pdf-invert: 0;
+
+  --active-line: rgba(47, 91, 211, 0.08);
+  --selection: rgba(47, 91, 211, 0.18);
+  --sync-highlight: rgba(47, 91, 211, 0.16);
+  --error-tint: rgba(198, 40, 40, 0.08);
+  --warning-tint: rgba(178, 106, 0, 0.08);
+  --diff-add: rgba(46, 125, 50, 0.1);
+  --diff-remove: rgba(198, 40, 40, 0.08);
+  --scrim: rgba(27, 29, 33, 0.25);
+
+  color-scheme: light;
+}
