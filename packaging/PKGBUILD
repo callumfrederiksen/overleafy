@@ -1,0 +1,51 @@
+# Maintainer: Callum Frederiksen
+#
+# Builds Overleafy from a source tarball that install.sh makes from the
+# working tree. For an AUR release, point source at a tagged release
+# tarball and fill in its checksum.
+
+pkgname=overleafy
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="A LaTeX editor that runs as its own Wayland desktop session"
+arch=('x86_64' 'aarch64')
+license=('LicenseRef-Overleafy')
+depends=(
+  'webkit2gtk-4.1' 'gtk3' 'cage' 'git' 'mesa'
+  # TeX Live: everything needed to compile offline. texlive-meta (all of
+  # TeX Live) is optional; install.sh adds it with OVERLEAFY_TEX=full.
+  'texlive-basic' 'texlive-bin' 'texlive-binextra' 'texlive-latex'
+  'texlive-latexrecommended' 'texlive-latexextra' 'texlive-fontsrecommended'
+  'texlive-mathscience' 'texlive-pictures' 'texlive-bibtexextra' 'biber'
+)
+makedepends=('rust' 'nodejs' 'npm')
+optdepends=(
+  'greetd-tuigreet: a login screen for machines with no desktop'
+  'texlive-meta: all of TeX Live'
+)
+source=("overleafy-src.tar.gz")
+sha256sums=('SKIP')
+options=('!lto')
+
+build() {
+  cd "$srcdir/overleafy"
+  npm ci --no-audit --no-fund
+  # tauri build compiles the UI first, then the Rust core with the UI
+  # embedded (cargo build alone would point at the dev server).
+  npx tauri build --no-bundle
+}
+
+check() {
+  cd "$srcdir/overleafy"
+  npm test
+  cargo test --manifest-path src-tauri/Cargo.toml --release --locked
+}
+
+package() {
+  cd "$srcdir/overleafy"
+  install -Dm755 src-tauri/target/release/overleafy "$pkgdir/usr/bin/overleafy"
+  install -Dm755 session/overleafy-session "$pkgdir/usr/bin/overleafy-session"
+  install -Dm644 session/overleafy.desktop "$pkgdir/usr/share/wayland-sessions/overleafy.desktop"
+  install -Dm644 session/overleafy-app.desktop "$pkgdir/usr/share/applications/overleafy.desktop"
+  install -Dm644 src-tauri/icons/icon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/overleafy.png"
+}
