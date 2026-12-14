@@ -114,7 +114,10 @@ export class App {
 
   /** Reopens the last project, or shows the start screen. */
   async boot(): Promise<void> {
-    const requested = new URLSearchParams(location.search).get("project") ?? this.settings.lastProject;
+    const requested =
+      (await this.backend.startupProject().catch(() => null)) ??
+      new URLSearchParams(location.search).get("project") ??
+      this.settings.lastProject;
     if (requested) {
       try {
         await this.openProject(requested);
@@ -705,6 +708,15 @@ export class App {
       { id: "keys.vim", title: "Keybindings: Vim", run: () => this.setKeymap("vim") },
       { id: "keys.emacs", title: "Keybindings: Emacs", run: () => this.setKeymap("emacs") },
       { id: "project.open", title: "Open another project", key: "Ctrl+O", run: () => this.showStart() },
+      {
+        id: "session.quit",
+        title: "Quit Overleafy (log out of the session)",
+        key: "Ctrl+Q",
+        run: async () => {
+          await this.flush();
+          await this.backend.quit();
+        },
+      },
       { id: "project.new", title: "New project", when: () => !inProject(), run: () => this.promptNewProject() },
       { id: "project.openPath", title: "Open a folder", when: () => !inProject(), run: () => this.promptOpenPath() },
     ];

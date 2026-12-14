@@ -8,6 +8,8 @@ import type { Backend } from "./api";
  */
 export function tauriBackend(): Backend {
   return {
+    startupProject: () => invoke("startup_project"),
+    quit: () => invoke("quit"),
     listProjects: () => invoke("list_projects"),
     openProject: (root) => invoke("open_project", { root }),
     createProject: (name) => invoke("create_project", { name }),

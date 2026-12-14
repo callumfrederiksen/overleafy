@@ -413,7 +413,12 @@ async function gitPull() {
 
 // ---------- HTTP ----------
 
+async function startupProject() {
+  return state.root;
+}
+
 const methods = {
+  startupProject,
   listProjects,
   openProject,
   createProject,

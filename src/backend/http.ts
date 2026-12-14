@@ -21,6 +21,8 @@ export function httpBackend(base = "/api"): Backend {
   }
 
   return {
+    startupProject: () => call("startupProject"),
+    quit: async () => undefined,
     listProjects: () => call("listProjects"),
     openProject: (root) => call("openProject", { root }),
     createProject: (name) => call("createProject", { name }),

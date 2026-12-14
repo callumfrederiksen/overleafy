@@ -69,6 +69,14 @@ export interface Commit {
 }
 
 export interface Backend {
+  /** A project folder given on the command line, if any. */
+  startupProject(): Promise<string | null>;
+  /**
+   * Ends the app. In the Overleafy session this logs out to the login
+   * screen; in a browser it does nothing.
+   */
+  quit(): Promise<void>;
+
   /** Recently opened projects and those in the default projects folder. */
   listProjects(): Promise<ProjectSummary[]>;
   /** Opens a folder as the current project, making it a Git repo if needed. */
