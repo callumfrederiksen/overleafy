@@ -26,7 +26,11 @@ export class Palette {
   private scrim: HTMLDivElement | null = null;
   private onClose: (() => void) | null = null;
 
-  constructor(private host: HTMLElement) {}
+  /**
+   * @param anchor The element the palette centres over (the editor pane);
+   *   when it is hidden or detached the palette centres on the screen.
+   */
+  constructor(private anchor: () => HTMLElement | null) {}
 
   get isOpen(): boolean {
     return this.scrim !== null;
@@ -67,7 +71,10 @@ export class Palette {
     box.append(input);
     if (options.items) box.append(list);
     scrim.append(box);
-    this.host.append(scrim);
+    document.body.append(scrim);
+    const anchor = this.anchor();
+    const rect = anchor?.isConnected ? anchor.getBoundingClientRect() : null;
+    if (rect && rect.width > 0) box.style.left = `${rect.left + rect.width / 2}px`;
     this.scrim = scrim;
 
     let shown: PaletteItem[] = [];

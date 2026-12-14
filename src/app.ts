@@ -96,7 +96,7 @@ export class App {
     this.viewer = new PdfViewer(pdfHost, {
       onInverseSync: (page, x, y) => void this.syncToSource(page, x, y),
     });
-    this.palette = new Palette(this.editorPane);
+    this.palette = new Palette(() => this.editorPane);
     this.history = new HistoryOverlay(backend, {
       onRestore: (commit) => this.restore(commit),
       onPush: () => this.push(),
