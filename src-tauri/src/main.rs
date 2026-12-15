@@ -7,9 +7,12 @@
 mod commands;
 mod compile;
 mod error;
+mod files;
 mod git;
 mod project;
 mod synctex;
+mod system;
+mod text;
 
 fn main() {
     // WebKitGTK's DMA-BUF renderer shows a blank window on some GPUs and
@@ -31,10 +34,25 @@ fn main() {
             commands::list_projects,
             commands::open_project,
             commands::create_project,
+            commands::set_project_settings,
+            commands::import_project,
+            commands::clone_project,
             commands::list_files,
             commands::read_file,
             commands::write_file,
+            commands::convert_to_utf8,
+            commands::rename_path,
+            commands::delete_path,
+            commands::copy_path,
+            commands::list_places,
+            commands::mount_drive,
+            commands::eject_drive,
+            commands::list_dir,
+            commands::import_files,
+            commands::export_pdf,
+            commands::export_zip,
             commands::compile,
+            commands::cancel_compile,
             commands::read_pdf,
             commands::sync_forward,
             commands::sync_inverse,
@@ -45,6 +63,13 @@ fn main() {
             commands::git_restore,
             commands::git_push,
             commands::git_pull,
+            commands::system_status,
+            commands::wifi_scan,
+            commands::wifi_connect,
+            commands::wifi_set_enabled,
+            commands::adjust_brightness,
+            commands::adjust_volume,
+            commands::power,
         ])
         .run(tauri::generate_context!())
         .expect("Overleafy failed to start");

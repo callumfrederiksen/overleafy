@@ -23,9 +23,10 @@ export interface Project {
   /** The file passed to the TeX engine, e.g. "main.tex". */
   mainFile: string;
   files: string[];
+  settings: ProjectSettings;
 }
 
-export type CompileStatus = "ok" | "error" | "cancelled";
+export type CompileStatus = "ok" | "error" | "cancelled" | "timeout";
 
 export interface CompileResult {
   status: CompileStatus;
@@ -34,6 +35,8 @@ export interface CompileResult {
   durationMs: number;
   /** Whether a PDF exists after this run (it can exist despite errors). */
   hasPdf: boolean;
+  /** The engine used, e.g. "pdflatex". */
+  engine: string;
 }
 
 /** A box on a PDF page, in PDF points from the page's top-left corner. */
@@ -68,6 +71,63 @@ export interface Commit {
   time: number;
 }
 
+/** A folder or file outside the project, for import and export. */
+export interface DirEntry {
+  name: string;
+  /** Absolute path. */
+  path: string;
+  isDir: boolean;
+  size: number;
+  /** Unix milliseconds. */
+  modified: number;
+}
+
+export type PlaceKind = "home" | "documents" | "downloads" | "desktop" | "projects" | "drive";
+
+/** A starting point for browsing: a home folder or a removable drive. */
+export interface Place {
+  kind: PlaceKind;
+  label: string;
+  /** Absolute path; empty for a drive that is not mounted yet. */
+  path: string;
+  /** For drives: the block device, e.g. /dev/sdb1, used to mount and eject. */
+  device?: string;
+  size?: string;
+}
+
+export interface Battery {
+  /** 0 to 100. */
+  percent: number;
+  charging: boolean;
+}
+
+export interface WifiNetwork {
+  ssid: string;
+  /** 0 to 100. */
+  signal: number;
+  secure: boolean;
+  connected: boolean;
+}
+
+export interface SystemStatus {
+  battery: Battery | null;
+  /** The connected Wi-Fi network's name, null when offline or not on Wi-Fi. */
+  wifi: string | null;
+  /** Which optional controls this machine supports. */
+  can: { wifi: boolean; brightness: boolean; volume: boolean; power: boolean };
+}
+
+export type PowerAction = "suspend" | "reboot" | "poweroff";
+
+export interface ProjectSettings {
+  /** The file passed to the TeX engine. */
+  mainFile: string;
+  /** "auto" picks XeLaTeX or LuaLaTeX when the preamble needs it. */
+  engine: "auto" | "pdflatex" | "xelatex" | "lualatex";
+  /** Lets minted and other packages run programs. Off by default. */
+  shellEscape: boolean;
+}
+
 export interface Backend {
   /** A project folder given on the command line, if any. */
   startupProject(): Promise<string | null>;
@@ -84,15 +144,56 @@ export interface Backend {
   /** Creates a new project from the starter template in the default folder. */
   createProject(name: string): Promise<Project>;
 
+  /** Saves per-project settings in .overleafy/project.json (not in Git). */
+  setProjectSettings(settings: ProjectSettings): Promise<ProjectSettings>;
+  /**
+   * Copies a folder or a .zip (e.g. an Overleaf download) into the projects
+   * folder and opens the copy.
+   */
+  importProject(source: string): Promise<Project>;
+  /** Clones a Git URL into the projects folder and opens it. Needs a network. */
+  cloneProject(url: string): Promise<Project>;
+
   listFiles(): Promise<string[]>;
+  /**
+   * Reads a text file. UTF-8 only: other encodings fail with a message
+   * starting "NOT_UTF8:" (see convertToUtf8), binary files with "BINARY:".
+   */
   readFile(path: string): Promise<string>;
   writeFile(path: string, content: string): Promise<void>;
+  /** Re-encodes a Latin-1 / Windows-1252 file as UTF-8 in place. */
+  convertToUtf8(path: string): Promise<void>;
+  /** Moves a file or folder inside the project; never overwrites. */
+  renamePath(from: string, to: string): Promise<void>;
+  /** Deletes a file or folder. Git history keeps the last saved version. */
+  deletePath(path: string): Promise<void>;
+  copyPath(from: string, to: string): Promise<void>;
+
+  /** Home folders, the projects folder and removable drives. */
+  listPlaces(): Promise<Place[]>;
+  /** Mounts a removable drive and returns where. */
+  mountDrive(device: string): Promise<string>;
+  /** Unmounts and powers off a removable drive so it can be pulled out. */
+  ejectDrive(device: string): Promise<void>;
+  /** Lists any folder on the machine, folders first, hidden files left out. */
+  listDir(path: string): Promise<DirEntry[]>;
+  /**
+   * Copies files or folders from anywhere into the project under destDir
+   * ("" for the root). Name clashes get " (2)" etc. Returns the new paths.
+   */
+  importFiles(sources: string[], destDir: string): Promise<string[]>;
+  /** Copies the last good PDF to an absolute path. */
+  exportPdf(dest: string, overwrite: boolean): Promise<string>;
+  /** Writes a .zip of the project sources (no Git or build files). */
+  exportZip(dest: string, overwrite: boolean): Promise<string>;
 
   /**
    * Compiles the main file. Starting a compile cancels any compile still
    * running, whose promise then resolves with status "cancelled".
    */
   compile(mainFile: string): Promise<CompileResult>;
+  /** Stops a running compile; its promise resolves as "cancelled". */
+  cancelCompile(): Promise<void>;
   /** Bytes of the PDF from the last successful compile. */
   readPdf(): Promise<Uint8Array>;
 
@@ -111,4 +212,15 @@ export interface Backend {
   gitRestore(hash: string): Promise<Commit | null>;
   gitPush(): Promise<string>;
   gitPull(): Promise<string>;
+
+  /** Battery, Wi-Fi and which controls exist. Cheap; polled every 30 s. */
+  systemStatus(): Promise<SystemStatus>;
+  wifiScan(): Promise<WifiNetwork[]>;
+  wifiConnect(ssid: string, password: string | null): Promise<void>;
+  wifiSetEnabled(enabled: boolean): Promise<void>;
+  /** Changes brightness by a percentage step, e.g. +10 or -10. */
+  adjustBrightness(step: number): Promise<number>;
+  /** Changes volume by a step, or toggles mute when step is 0. */
+  adjustVolume(step: number): Promise<string>;
+  power(action: PowerAction): Promise<void>;
 }
