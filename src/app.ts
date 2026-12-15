@@ -634,7 +634,7 @@ export class App {
   private async restore(commit: Commit): Promise<void> {
     const ok = await confirmDestructive(
       "Restore this version?",
-      `Your files will go back to "${commit.subject}". Your current work is saved as a version first, so you can undo this from history.`,
+      `Every file goes back to how it was at "${commit.subject}", and files added since then are removed. Your current work is saved as a version first, so you can undo this from history.`,
       "Restore",
     );
     if (!ok) return;
