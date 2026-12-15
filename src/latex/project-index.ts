@@ -16,6 +16,11 @@ export class ProjectIndexStore implements ProjectIndex {
     this.cache = null;
   }
 
+  /** The last known text of a file, if it is indexed. */
+  text(path: string): string | undefined {
+    return this.texts.get(path);
+  }
+
   update(path: string, text: string): void {
     if (this.texts.get(path) === text) return;
     this.texts.set(path, text);

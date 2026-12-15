@@ -1,5 +1,16 @@
 import { closest, COMMAND_NAME_LIST, ENVIRONMENTS } from "./vocabulary";
 
+/** Common package names, for "did you mean" on a misspelt \usepackage. */
+const KNOWN_PACKAGES = [
+  "amsmath", "amssymb", "amsthm", "graphicx", "hyperref", "xcolor", "geometry", "booktabs", "siunitx",
+  "biblatex", "natbib", "cleveref", "tikz", "pgfplots", "listings", "minted", "caption", "subcaption",
+  "float", "fancyhdr", "setspace", "babel", "inputenc", "fontenc", "lmodern", "microtype", "enumitem",
+  "multirow", "longtable", "tabularx", "array", "csquotes", "glossaries", "algorithm2e", "algorithmicx",
+  "algpseudocode", "mathtools", "physics", "lipsum", "todonotes", "url", "xparse", "etoolbox", "titlesec",
+  "tocloft", "appendix", "pdfpages", "wrapfig", "chemfig", "mhchem", "beamer", "tcolorbox", "fontspec",
+  "unicode-math", "polyglossia", "datetime2", "standalone", "subfiles", "import", "bm", "nicefrac",
+];
+
 /**
  * Turns a TeX log into diagnostics with plain-English messages and fix hints.
  *
@@ -29,12 +40,24 @@ export interface ParseOptions {
   mainFile: string;
   /** Commands the project defines itself, for "did you mean" hints. */
   extraCommands?: string[];
+  /**
+   * The project's source text by path, when known. Lets diagnostics that TeX
+   * reports without a usable line (a duplicate label, a missing \include,
+   * an error inside a package) land on the line that caused them.
+   */
+  source?(file: string): string | undefined;
+  /** Every project file, to search when TeX does not say where. */
+  files?: string[];
 }
 
-const FILE_LINE_ERROR = /^(\.\/[^:]+|[^/:][^:]*\.(?:tex|sty|cls|bib|ltx|dtx)):(\d+): (.*)$/;
+/** At most this many diagnostics: thousands of pills help nobody. */
+export const MAX_DIAGNOSTICS = 200;
+
+const FILE_LINE_ERROR = /^(\.\/[^:]+|\/[^:]+\.(?:sty|cls|def|cfg|clo|fd|ltx|dtx|tex)|[^/:][^:]*\.(?:tex|sty|cls|bib|ltx|dtx)):(\d+): (.*)$/;
+const FATAL = /^\s*(?:Emergency stop|==> Fatal error)/;
 const CONTEXT_LINE = /^l\.(\d+) ?(.*)$/;
 const INPUT_LINE = /on input line (\d+)/;
-const BADBOX = /^(Overfull|Underfull) \\[hv]box \(([^)]*)\) .*at lines? (\d+)/;
+const BADBOX = /^(Overfull|Underfull) \\([hv])box \((\d+(?:\.\d+)?)pt ([^)]*)\) .*at lines? (\d+)/;
 const PACKAGE_WARNING = /^(?:LaTeX|Package|Class) (\S+ )?Warning: (.*)$/;
 
 export function normalizePath(path: string): string {
@@ -68,6 +91,22 @@ class FileStack {
     }
   }
 
+  /**
+   * When TeX is inside a package: the project file that loaded it and the
+   * outermost package (what the user wrote \usepackage for).
+   */
+  packageContext(): { file: string; pkg: string } | undefined {
+    for (let i = this.stack.length - 1; i >= 0; i--) {
+      const file = this.stack[i];
+      if (!file || !isProjectPath(file)) continue;
+      const outer = this.stack.slice(i + 1).find((f) => f && !isProjectPath(f));
+      if (!outer) return undefined;
+      const pkg = outer.split("/").pop()!.replace(/\.(sty|cls|def|cfg|clo|fd)$/, "");
+      return { file: normalizePath(file), pkg };
+    }
+    return undefined;
+  }
+
   /** The innermost file being read that belongs to the project. */
   current(): string | undefined {
     for (let i = this.stack.length - 1; i >= 0; i--) {
@@ -90,13 +129,188 @@ function lastCommand(text: string): string | undefined {
   return all?.[all.length - 1];
 }
 
+/** Commands people use without loading the package that defines them. */
+export const PACKAGE_FOR: Record<string, string> = {
+  cref: "cleveref",
+  Cref: "cleveref",
+  crefrange: "cleveref",
+  SI: "siunitx",
+  si: "siunitx",
+  qty: "siunitx",
+  unit: "siunitx",
+  num: "siunitx",
+  ang: "siunitx",
+  includegraphics: "graphicx",
+  href: "hyperref",
+  url: "url",
+  autoref: "hyperref",
+  textcolor: "xcolor",
+  color: "xcolor",
+  colorbox: "xcolor",
+  toprule: "booktabs",
+  midrule: "booktabs",
+  bottomrule: "booktabs",
+  cmidrule: "booktabs",
+  mathbb: "amssymb",
+  checkmark: "amssymb",
+  eqref: "amsmath",
+  operatorname: "amsmath",
+  DeclareMathOperator: "amsmath",
+  text: "amsmath",
+  mathscr: "mathrsfs",
+  lipsum: "lipsum",
+  blindtext: "blindtext",
+  todo: "todonotes",
+  citep: "natbib",
+  citet: "natbib",
+  printbibliography: "biblatex",
+  addbibresource: "biblatex",
+  textcite: "biblatex",
+  parencite: "biblatex",
+  gls: "glossaries",
+  ce: "mhchem",
+  multirow: "multirow",
+  enquote: "csquotes",
+  degree: "gensymb",
+  celsius: "gensymb",
+  textdegree: "textcomp",
+  subcaption: "subcaption",
+  captionof: "caption",
+  tikz: "tikz",
+  draw: "tikz",
+  lstinline: "listings",
+  lstset: "listings",
+  mintinline: "minted",
+  hl: "soul",
+  ul: "soul",
+  sout: "ulem",
+  bm: "bm",
+  boldsymbol: "amsmath",
+  dfrac: "amsmath",
+  tfrac: "amsmath",
+  binom: "amsmath",
+  xrightarrow: "amsmath",
+  nicefrac: "nicefrac",
+  qedhere: "amsthm",
+  newtheorem: "amsthm",
+  algorithmic: "algpseudocode",
+  State: "algpseudocode",
+  KwData: "algorithm2e",
+  geometry: "geometry",
+  fancyhf: "fancyhdr",
+  pagestyle: "fancyhdr",
+  euro: "eurosym",
+  pounds: "textcomp",
+  setstretch: "setspace",
+  onehalfspacing: "setspace",
+  doublespacing: "setspace",
+};
+
+/** What to type instead of a Unicode character pdfLaTeX does not know. */
+const UNICODE_FOR: Record<string, string> = {
+  "≥": "$\\geq$",
+  "≤": "$\\leq$",
+  "≠": "$\\neq$",
+  "≈": "$\\approx$",
+  "±": "$\\pm$",
+  "×": "$\\times$",
+  "÷": "$\\div$",
+  "→": "$\\to$",
+  "←": "$\\leftarrow$",
+  "⇒": "$\\Rightarrow$",
+  "∞": "$\\infty$",
+  "∑": "$\\sum$",
+  "∫": "$\\int$",
+  "√": "$\\sqrt{}$",
+  "∈": "$\\in$",
+  "∀": "$\\forall$",
+  "∃": "$\\exists$",
+  "°": "$^\\circ$ (or \\textdegree)",
+  "µ": "$\\mu$",
+  "α": "$\\alpha$",
+  "β": "$\\beta$",
+  "γ": "$\\gamma$",
+  "δ": "$\\delta$",
+  "ε": "$\\epsilon$",
+  "θ": "$\\theta$",
+  "λ": "$\\lambda$",
+  "μ": "$\\mu$",
+  "π": "$\\pi$",
+  "σ": "$\\sigma$",
+  "τ": "$\\tau$",
+  "φ": "$\\phi$",
+  "ω": "$\\omega$",
+  "Δ": "$\\Delta$",
+  "Σ": "$\\Sigma$",
+  "Ω": "$\\Omega$",
+  "“": "``",
+  "”": "''",
+  "‘": "`",
+  "’": "'",
+  "–": "--",
+  "—": "---",
+  "…": "\\ldots",
+  "\u00a0": "~",
+  "€": "\\euro (package eurosym)",
+};
+
 /** Rewrites a raw TeX error into a readable message with a hint. */
 export function explainError(raw: string, context: string, extraCommands: string[] = []): Explained {
   const text = raw.replace(/^LaTeX Error: /, "").trim();
 
+  let n = /^Unicode character (.+?) \((U\+[0-9A-F]+)\)/.exec(text);
+  if (n) {
+    const instead = UNICODE_FOR[n[1]];
+    return {
+      message: `The character ${n[1]} (${n[2]}) is not available here.`,
+      hint: instead
+        ? `Type ${instead} instead, or compile with XeLaTeX (Ctrl+K, Compile with).`
+        : "Compile with XeLaTeX (Ctrl+K, Compile with), or replace the character with a LaTeX command.",
+      token: n[1],
+    };
+  }
+
+  n = /^File ended while scanning use of (\\\S+)/.exec(text);
+  if (n) {
+    const token = n[1].replace(/\s*\.$/, "");
+    return {
+      message: `${token}{ is never closed.`,
+      hint: `The document ended inside ${token}{...}: add the missing }.`,
+      token: `${token}{`,
+    };
+  }
+
+  if (/^The font size command \\normalsize is not defined|^Missing \\begin\{document\}/.test(text) && /normalsize/.test(text)) {
+    return {
+      message: "This file has no \\documentclass.",
+      hint: "A document starts with a line such as \\documentclass{article}. If this file is a chapter, compile the main file instead (Ctrl+K, main file).",
+    };
+  }
+
+  n = /^Bibliography: (.*)$/.exec(text);
+  if (n) {
+    const file = /'([^']+\.bib)'|file (\S+\.bib)/.exec(n[1]);
+    return {
+      message: file ? `The bibliography file ${file[1] ?? file[2]} was not found.` : `Bibliography: ${n[1]}`,
+      hint: "Check the name in \\addbibresource or \\bibliography, or add the .bib file (Ctrl+Shift+I).",
+      token: file ? (file[1] ?? file[2]) : undefined,
+    };
+  }
+
+  n = /^Overleafy: (.*)$/.exec(text);
+  if (n) return { message: n[1].endsWith(".") ? n[1] : `${n[1]}.` };
+
   if (/^Undefined control sequence/.test(text)) {
     const token = lastCommand(context);
     if (!token) return { message: "Undefined control sequence." };
+    const pkg = PACKAGE_FOR[token.slice(1)];
+    if (pkg) {
+      return {
+        message: `${token} needs the ${pkg} package.`,
+        hint: `Add \\usepackage{${pkg}} to the preamble.`,
+        token,
+      };
+    }
     const suggestion = closest(token.slice(1), [...COMMAND_NAME_LIST, ...extraCommands]);
     return {
       message: `Undefined control sequence ${token}.`,
@@ -111,10 +325,14 @@ export function explainError(raw: string, context: string, extraCommands: string
   if (m) {
     const file = m[1];
     if (/\.(sty|cls)$/.test(file)) {
+      const name = file.replace(/\.(sty|cls)$/, "");
+      const like = closest(name, KNOWN_PACKAGES);
       return {
-        message: `Package file ${file} is not installed.`,
-        hint: `Find the Arch package that provides it with: pacman -F ${file}`,
-        token: file.replace(/\.(sty|cls)$/, ""),
+        message: `Package ${name} is not installed.`,
+        hint: like
+          ? `Did you mean ${like}?`
+          : `Check the name. If it is not part of TeX Live, put ${file} in the project folder (Ctrl+Shift+I). Full TeX Live has every package: sudo pacman -S texlive-meta.`,
+        token: name,
       };
     }
     return { message: `File ${file} not found.`, hint: "Check the name and path; paths are relative to the main file.", token: file };
@@ -175,11 +393,11 @@ export function explainError(raw: string, context: string, extraCommands: string
 }
 
 function explainWarning(raw: string): Explained {
-  let m = /^Reference `([^']+)' on page \d+ undefined/.exec(raw);
+  let m = /^Reference [`']([^']+)' on page \d+ undefined/.exec(raw);
   if (m) return { message: `Reference ${m[1]} is not defined.`, hint: `No \\label{${m[1]}} found.`, token: m[1] };
-  m = /^Citation `([^']+)' on page \d+ undefined/.exec(raw);
+  m = /^Citation [`']([^']+)' on page \d+ undefined/.exec(raw);
   if (m) return { message: `Citation ${m[1]} is not defined.`, hint: "Add it to a .bib file, or check the key.", token: m[1] };
-  m = /^Label `([^']+)' multiply defined/.exec(raw);
+  m = /^Label [`']([^']+)' multiply defined/.exec(raw);
   if (m) return { message: `Label ${m[1]} is defined more than once.`, token: m[1] };
   const text = raw.replace(/\s*on input line \d+\.?$/, "").trim();
   return { message: text.endsWith(".") ? text : `${text}.` };
@@ -198,6 +416,20 @@ export function parseLog(log: string, options: ParseOptions): Diagnostic[] {
     seen.add(key);
     out.push(d);
   };
+  let fatal = false;
+
+  /** The first line in a project file matching a test, for TeX messages with no line. */
+  const lineWhere = (file: string, test: (line: string) => boolean): number | undefined => {
+    const text = options.source?.(file);
+    if (!text) return undefined;
+    const index = text.split(/\r?\n/).findIndex((l) => test(l.replace(/(^|[^\\])%.*$/, "$1")));
+    return index >= 0 ? index + 1 : undefined;
+  };
+  /** Where a package is loaded: the \usepackage line naming it. */
+  const usepackageLine = (file: string, pkg: string) =>
+    lineWhere(file, (l) => new RegExp(`\\\\(?:usepackage|RequirePackage)\\s*(?:\\[[^\\]]*\\])?\\s*\\{[^}]*\\b${escapeRegExp(pkg)}\\b`).test(l));
+  /** Files TeX might be in when it reports something about the document as a whole. */
+  const projectFiles = () => [options.mainFile, ...(options.files ?? []).filter((f) => f !== options.mainFile && /\.tex$/.test(f))];
 
   /** Finds "l.N text" after an error and returns line number and context. */
   const findContext = (start: number): { line?: number; context: string } => {
@@ -214,24 +446,100 @@ export function parseLog(log: string, options: ParseOptions): Diagnostic[] {
     const fileLine = FILE_LINE_ERROR.exec(line);
     if (fileLine) {
       const [, path, lineNo, raw] = fileLine;
+      if (FATAL.test(raw)) {
+        fatal = true;
+        continue;
+      }
       const { context } = findContext(i + 1);
+      // Messages such as the Unicode error continue on "(inputenc)" lines.
       const explained = explainError(raw, context, extra);
       if (isProjectPath(path)) {
         push({ file: normalizePath(path), line: Number(lineNo), severity: "error", ...explained });
+      } else {
+        pushInPackage(explained, i);
       }
       continue;
     }
 
     if (line.startsWith("! ")) {
-      const raw = line.slice(2);
-      if (/^Emergency stop|^==> Fatal error/.test(raw)) continue;
+      const raw = line.slice(2).trim();
+      if (FATAL.test(raw)) {
+        fatal = true;
+        continue;
+      }
       const { line: lineNo, context } = findContext(i + 1);
+      const explained = explainError(raw, context, extra);
+      const current = files.current();
+      if (!current && files.packageContext()) {
+        pushInPackage(explained, i);
+        continue;
+      }
+      let file = current ?? options.mainFile;
+      let at = lineNo;
+      // A brace never closed: TeX reports the end of the file, so find the
+      // opening command instead.
+      if (explained.token?.endsWith("{")) {
+        for (const candidate of [file, ...projectFiles()]) {
+          const found = lineWhere(candidate, (l) => {
+            const i2 = l.lastIndexOf(explained.token!);
+            if (i2 < 0) return false;
+            const rest = l.slice(i2);
+            return (rest.match(/\{/g)?.length ?? 0) > (rest.match(/\}/g)?.length ?? 0);
+          });
+          if (found) {
+            file = candidate;
+            at = found;
+            break;
+          }
+        }
+      }
+      // A missing .bib: point at the line that names it.
+      if (raw.startsWith("Bibliography:") && explained.token) {
+        const bib = explained.token.replace(/\.bib$/, "");
+        for (const candidate of projectFiles()) {
+          const found = lineWhere(candidate, (l) => /\\(addbibresource|bibliography)\b/.test(l) && l.includes(bib));
+          if (found) {
+            file = candidate;
+            at = found;
+            break;
+          }
+        }
+      }
+      push({ file, line: at ?? 1, severity: "error", ...explained });
+      continue;
+    }
+
+    if (/^\*\*\* \(job aborted, no legal \\end found\)/.test(line) && !out.some((d) => d.severity === "error")) {
       push({
-        file: files.current() ?? options.mainFile,
-        line: lineNo ?? 1,
+        file: options.mainFile,
+        line: 1,
         severity: "error",
-        ...explainError(raw, context, extra),
+        message: "The document never reaches \\end{document}.",
+        hint: "The file is empty, or \\begin{document} ... \\end{document} is missing.",
       });
+      continue;
+    }
+
+    // "No file chapters/x.tex." from an \include of a file that does not exist.
+    const noFile = /^No file (.+\.tex)\.$/.exec(line);
+    if (noFile) {
+      const missing = normalizePath(noFile[1]);
+      const bare = missing.replace(/\.tex$/, "");
+      for (const candidate of projectFiles()) {
+        const at = lineWhere(candidate, (l) => /\\(include|input|subfile)\b/.test(l) && (l.includes(`{${bare}}`) || l.includes(`{${missing}}`)));
+        if (at) {
+          push({
+            file: candidate,
+            line: at,
+            severity: "warning",
+            message: `${missing} does not exist, so it is left out.`,
+            hint: "Create the file (Ctrl+N), or fix the name.",
+            token: bare,
+          });
+          break;
+        }
+      }
+      files.feed(line);
       continue;
     }
 
@@ -248,6 +556,22 @@ export function parseLog(log: string, options: ParseOptions): Diagnostic[] {
       const file = files.current();
       if (lineNo && file) {
         push({ file, line: Number(lineNo[1]), severity: "warning", ...explainWarning(text) });
+      } else {
+        // A duplicate label has no line: find the \label.
+        const dup = /^Label [`']([^']+)' multiply defined/.exec(text);
+        if (dup) {
+          const where = projectFiles()
+            .map((f) => {
+              const lines = (options.source?.(f) ?? "").split(/\r?\n/);
+              const hits = lines.map((l, k) => (l.includes(`\\label{${dup[1]}}`) ? k + 1 : 0)).filter(Boolean);
+              return { f, hits };
+            })
+            .filter((x) => x.hits.length);
+          const all = where.flatMap((x) => x.hits.map((h) => ({ file: x.f, line: h })));
+          for (const at of all.slice(1).length ? all.slice(1) : all) {
+            push({ ...at, severity: "warning", ...explainWarning(text), hint: "Each \\label needs a different name." });
+          }
+        }
       }
       files.feed(line);
       i = j - 1;
@@ -255,16 +579,28 @@ export function parseLog(log: string, options: ParseOptions): Diagnostic[] {
     }
 
     const badbox = BADBOX.exec(line);
-    if (badbox && badbox[1] === "Overfull") {
+    if (badbox) {
+      const [, kind, box, amount, what, at] = badbox;
       const file = files.current();
-      if (file) {
-        push({
-          file,
-          line: Number(badbox[3]),
-          severity: "warning",
-          message: `Line too wide (${badbox[2]}).`,
-          hint: "Rephrase, or allow a break with \\- or \\allowbreak.",
-        });
+      // Underfull boxes and overflows under 1 pt are invisible in print.
+      if (kind === "Overfull" && Number(amount) >= 1 && file && !/\.bbl$/.test(file)) {
+        push(
+          box === "h"
+            ? {
+                file,
+                line: Number(at),
+                severity: "warning",
+                message: `Line too wide by ${Number(amount).toFixed(1)} pt.`,
+                hint: "Rephrase, or allow a break with \\- or \\allowbreak.",
+              }
+            : {
+                file,
+                line: Number(at),
+                severity: "warning",
+                message: `Content too tall by ${Number(amount).toFixed(1)} pt (${what}).`,
+                hint: "Shorten this page or frame, or let it break across pages.",
+              },
+        );
       }
       continue;
     }
@@ -272,7 +608,33 @@ export function parseLog(log: string, options: ParseOptions): Diagnostic[] {
     files.feed(line);
   }
 
-  return out.sort((a, b) =>
-    a.severity === b.severity ? a.file.localeCompare(b.file) || a.line - b.line : a.severity === "error" ? -1 : 1,
-  );
+  // After an error, undefined references and citations are only noise: the
+  // run stopped before the bibliography and cross-references were made.
+  const hasErrors = fatal || out.some((d) => d.severity === "error");
+  const kept = hasErrors ? out.filter((d) => !/^(Reference|Citation) .* is not defined\.$/.test(d.message)) : out;
+
+  return kept
+    .sort((a, b) =>
+      a.severity === b.severity ? a.file.localeCompare(b.file) || a.line - b.line : a.severity === "error" ? -1 : 1,
+    )
+    .slice(0, MAX_DIAGNOSTICS);
+
+  /** An error inside a package: shown on the \usepackage line that loaded it. */
+  function pushInPackage(explained: Explained, _at: number): void {
+    const context = files.packageContext();
+    const file = context?.file ?? options.mainFile;
+    const pkg = context?.pkg;
+    const line = (pkg ? usepackageLine(file, pkg) : undefined) ?? lineWhere(file, (l) => /\\begin\{document\}/.test(l)) ?? 1;
+    push({
+      file,
+      line,
+      severity: "error",
+      ...explained,
+      message: pkg ? `In package ${pkg}: ${explained.message}` : explained.message,
+    });
+  }
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
