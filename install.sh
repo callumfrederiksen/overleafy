@@ -71,9 +71,21 @@ TEX=(texlive-basic texlive-bin texlive-binextra texlive-latex texlive-latexrecom
   texlive-bibtexextra biber)
 [[ $TEX_MODE == full ]] && TEX+=(texlive-meta)
 
+# A machine with no display manager gets greetd + tuigreet. Decide now so
+# every download happens before the long build: a network drop after it
+# (a laptop lid closing) cannot leave the install half done.
+display_manager=""
+if has_systemd && systemctl is-enabled display-manager.service >/dev/null 2>&1; then
+  display_manager="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)" .service)"
+fi
+LOGIN=()
+if [[ -z $display_manager || $display_manager == greetd ]]; then
+  LOGIN=(greetd greetd-tuigreet)
+fi
+
 step "Installing dependencies with pacman"
 note "TeX Live (${TEX_MODE}), the Wayland kiosk compositor cage, WebKitGTK and the build tools."
-sudo pacman -Syu --needed --noconfirm "${BASE[@]}" "${RUNTIME[@]}" "${BUILD[@]}" "${TEX[@]}"
+sudo pacman -Syu --needed --noconfirm "${BASE[@]}" "${RUNTIME[@]}" "${BUILD[@]}" "${TEX[@]}" "${LOGIN[@]}"
 
 # ---------- source ----------
 
@@ -116,17 +128,11 @@ mkdir -p "$HOME/Overleafy"
 
 step "Adding Overleafy to the login screen"
 
-display_manager=""
-if has_systemd && systemctl is-enabled display-manager.service >/dev/null 2>&1; then
-  display_manager="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)" .service)"
-fi
-
-if [[ -n $display_manager && $display_manager != greetd ]]; then
+if [[ ${#LOGIN[@]} -eq 0 ]]; then
   note "Found $display_manager. Overleafy is now in its session list:"
   note "log out and pick ${bold}Overleafy${reset} at the login screen."
   START=0
 else
-  sudo pacman -S --needed --noconfirm greetd greetd-tuigreet
   if [[ $AUTOLOGIN == 1 ]]; then
     initial="
 [initial_session]
