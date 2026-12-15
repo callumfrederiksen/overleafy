@@ -11,8 +11,13 @@
 # sets one up (greetd + tuigreet) and starts it.
 #
 # Options, as environment variables:
-#   OVERLEAFY_TEX=full       install all of TeX Live (texlive-meta, ~4 GB)
-#                            instead of the standard set (~1.5 GB)
+#   OVERLEAFY_TEX=standard   install a smaller TeX Live set (~1.5 GB)
+#                            instead of all of it (texlive-meta, ~4 GB);
+#                            some journal classes and languages are then missing
+#   OVERLEAFY_NETWORKMANAGER=1
+#                            switch this machine to NetworkManager (from iwd or
+#                            systemd-networkd) so Wi-Fi can be chosen inside
+#                            Overleafy; takes effect after a restart
 #   OVERLEAFY_AUTOLOGIN=1    boot straight into Overleafy as this user,
 #                            without a login prompt
 #   OVERLEAFY_START=0        set everything up but do not start the login
@@ -22,7 +27,8 @@
 
 set -euo pipefail
 
-TEX_MODE="${OVERLEAFY_TEX:-standard}"
+TEX_MODE="${OVERLEAFY_TEX:-full}"
+USE_NM="${OVERLEAFY_NETWORKMANAGER:-0}"
 AUTOLOGIN="${OVERLEAFY_AUTOLOGIN:-0}"
 START="${OVERLEAFY_START:-1}"
 REPO="${OVERLEAFY_REPO:-}"
@@ -64,7 +70,7 @@ has_systemd() { [[ -d /run/systemd/system ]]; }
 # ---------- packages ----------
 
 BASE=(base-devel git)
-RUNTIME=(webkit2gtk-4.1 gtk3 cage mesa)
+RUNTIME=(webkit2gtk-4.1 gtk3 cage mesa udisks2 libarchive openssh brightnessctl)
 BUILD=(rust nodejs npm)
 TEX=(texlive-basic texlive-bin texlive-binextra texlive-latex texlive-latexrecommended
   texlive-latexextra texlive-fontsrecommended texlive-mathscience texlive-pictures
@@ -85,7 +91,19 @@ fi
 
 step "Installing dependencies with pacman"
 note "TeX Live (${TEX_MODE}), the Wayland kiosk compositor cage, WebKitGTK and the build tools."
-sudo pacman -Syu --needed --noconfirm "${BASE[@]}" "${RUNTIME[@]}" "${BUILD[@]}" "${TEX[@]}" "${LOGIN[@]}"
+# Wi-Fi inside Overleafy goes through NetworkManager. A machine already on
+# it is fine; one on iwd or systemd-networkd is only switched when asked,
+# since changing the network stack mid-install could cut the connection.
+NETWORK=()
+nm_active=0
+if has_systemd && systemctl is-enabled NetworkManager.service >/dev/null 2>&1; then
+  nm_active=1
+fi
+if [[ $USE_NM == 1 && $nm_active == 0 ]]; then
+  NETWORK=(networkmanager)
+fi
+
+sudo pacman -Syu --needed --noconfirm "${BASE[@]}" "${RUNTIME[@]}" "${BUILD[@]}" "${TEX[@]}" "${LOGIN[@]}" "${NETWORK[@]}"
 
 # ---------- source ----------
 
@@ -123,6 +141,23 @@ cp "$SRC/packaging/PKGBUILD" "$WORK/"
 (cd "$WORK" && makepkg --force --syncdeps --install --noconfirm --needed --nocheck)
 
 mkdir -p "$HOME/Overleafy"
+
+# ---------- network ----------
+
+if [[ ${#NETWORK[@]} -gt 0 ]] && has_systemd; then
+  step "Switching to NetworkManager for Wi-Fi"
+  for other in iwd systemd-networkd dhcpcd; do
+    if systemctl is-enabled "$other.service" >/dev/null 2>&1; then
+      sudo systemctl disable "$other.service"
+      note "Disabled $other (from the next boot)."
+    fi
+  done
+  sudo systemctl enable NetworkManager.service
+  note "NetworkManager starts at the next boot; Wi-Fi is then in Ctrl+K, Wi-Fi."
+elif [[ $nm_active == 0 ]]; then
+  note "Wi-Fi inside Overleafy needs NetworkManager. This machine uses something else,"
+  note "so Overleafy leaves it alone. To switch: OVERLEAFY_NETWORKMANAGER=1 ./install.sh"
+fi
 
 # ---------- login screen ----------
 

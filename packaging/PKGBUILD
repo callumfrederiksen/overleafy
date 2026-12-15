@@ -12,8 +12,11 @@ arch=('x86_64' 'aarch64')
 license=('LicenseRef-Overleafy')
 depends=(
   'webkit2gtk-4.1' 'gtk3' 'cage' 'git' 'mesa'
+  # The session has no desktop: USB drives (udisks2), zip import/export
+  # (libarchive's bsdtar), SSH keys for Git (openssh) and the brightness keys.
+  'udisks2' 'libarchive' 'openssh' 'brightnessctl'
   # TeX Live: everything needed to compile offline. texlive-meta (all of
-  # TeX Live) is optional; install.sh adds it with OVERLEAFY_TEX=full.
+  # TeX Live) is optional here; install.sh adds it unless OVERLEAFY_TEX=standard.
   'texlive-basic' 'texlive-bin' 'texlive-binextra' 'texlive-latex'
   'texlive-latexrecommended' 'texlive-latexextra' 'texlive-fontsrecommended'
   'texlive-mathscience' 'texlive-pictures' 'texlive-bibtexextra' 'biber'
@@ -21,7 +24,9 @@ depends=(
 makedepends=('rust' 'nodejs' 'npm')
 optdepends=(
   'greetd-tuigreet: a login screen for machines with no desktop'
-  'texlive-meta: all of TeX Live'
+  'texlive-meta: all of TeX Live (journal classes, every language)'
+  'networkmanager: Wi-Fi from inside Overleafy (Ctrl+K, Wi-Fi)'
+  'wireplumber: the volume keys'
 )
 source=("overleafy-src.tar.gz")
 sha256sums=('SKIP')
