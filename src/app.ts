@@ -654,8 +654,11 @@ export class App {
   private async push(): Promise<void> {
     try {
       await this.save();
+      this.topbar.flash("Pushing…", 60_000);
       await this.backend.gitPush();
+      this.topbar.flash("Pushed");
     } catch (e) {
+      this.topbar.flash("", 1);
       showError(errorMessage(e));
     }
     void this.refreshGit();
@@ -664,11 +667,14 @@ export class App {
   private async pull(): Promise<void> {
     try {
       await this.save();
+      this.topbar.flash("Pulling…", 60_000);
       await this.backend.gitPull();
+      this.topbar.flash("Up to date");
       await this.reloadFromDisk();
       await this.history.refresh();
       void this.compileNow();
     } catch (e) {
+      this.topbar.flash("", 1);
       showError(errorMessage(e));
     }
     void this.refreshGit();
@@ -1136,6 +1142,76 @@ export class App {
     });
   }
 
+  // ---------- Git remotes ----------
+
+  private promptRemote(): void {
+    this.palette.open(
+      {
+        placeholder: "e.g. git@github.com:you/thesis.git",
+        heading: "Git remote: create an empty repository on GitHub or GitLab, then paste its address",
+        onSubmitText: async (url) => {
+          if (!url) return;
+          try {
+            await this.backend.gitSetRemote(url);
+            this.topbar.flash("Remote set · push with Ctrl+K, Push");
+            void this.refreshGit();
+          } catch (e) {
+            showError(errorMessage(e));
+          }
+        },
+      },
+      () => this.editor.focus(),
+    );
+  }
+
+  /**
+   * Shows this computer's SSH key. With no browser in the session, the key
+   * usually has to travel to another computer, so it can be saved to a
+   * USB drive or Documents as well.
+   */
+  private async showSshKey(): Promise<void> {
+    let key: string;
+    try {
+      key = await this.backend.sshPublicKey();
+    } catch (e) {
+      showError(errorMessage(e));
+      return;
+    }
+    this.palette.open(
+      {
+        placeholder: "GitHub: Settings, SSH and GPG keys, New SSH key; GitLab: Preferences, SSH keys",
+        heading: "This computer's SSH key: add it to your account so push and pull work",
+        items: [
+          {
+            label: "Save the key to a USB drive or folder (overleafy.pub)",
+            run: () =>
+              this.browser.open({
+                title: "Save SSH key",
+                pickFolderLabel: "Save overleafy.pub here",
+                pickFolder: async (dir) => {
+                  try {
+                    const written = await this.backend.saveText(joinName(dir, "overleafy.pub"), `${key}\n`, true);
+                    this.topbar.flash(`Saved ${tildify(written)}`, 5000);
+                  } catch (e) {
+                    showError(errorMessage(e));
+                  }
+                },
+              }),
+          },
+          {
+            label: "Copy the key",
+            run: async () => {
+              await navigator.clipboard?.writeText(key).catch(() => undefined);
+              this.topbar.flash("SSH key copied");
+            },
+          },
+          { label: key, muted: true, run: () => undefined },
+        ],
+      },
+      () => this.editor.focus(),
+    );
+  }
+
   // ---------- the session: battery, Wi-Fi, brightness, volume, power ----------
 
   private async pollSystem(): Promise<void> {
@@ -1321,6 +1397,8 @@ export class App {
       { id: "git.history", title: "History and versions", key: "Ctrl+G", when: inProject, run: () => this.toggleHistory() },
       { id: "git.push", title: "Push to remote", when: inProject, run: () => this.push() },
       { id: "git.pull", title: "Pull from remote", when: inProject, run: () => this.pull() },
+      { id: "git.remote", title: "Git: set remote (GitHub, GitLab…)", when: inProject, run: () => this.promptRemote() },
+      { id: "git.sshKey", title: "Git: show SSH key", run: () => this.showSshKey() },
       { id: "pdf.zoomIn", title: "PDF: zoom in", key: "Ctrl+=", altKeys: ["Ctrl+Shift+="], run: () => this.viewer.zoomBy(1.15) },
       { id: "pdf.zoomOut", title: "PDF: zoom out", key: "Ctrl+-", run: () => this.viewer.zoomBy(1 / 1.15) },
       { id: "pdf.fitWidth", title: "PDF: fit width", key: "Ctrl+0", run: () => this.viewer.setZoom("fit-width") },

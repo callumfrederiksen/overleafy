@@ -538,6 +538,10 @@ async function exportPdf({ dest, overwrite }) {
   return writeOut(dest, overwrite, (tmp) => fs.copyFile(pdf, tmp));
 }
 
+async function saveText({ dest, content, overwrite }) {
+  return writeOut(dest, overwrite, (tmp) => fs.writeFile(tmp, String(content)));
+}
+
 async function exportZip({ dest, overwrite }) {
   const root = requireRoot();
   const files = await listFiles();
@@ -1036,6 +1040,7 @@ const methods = {
   importFiles,
   exportPdf,
   exportZip,
+  saveText,
   compile,
   cancelCompile: async () => {
     cancelCompile();

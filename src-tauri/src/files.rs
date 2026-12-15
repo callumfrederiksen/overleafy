@@ -297,6 +297,13 @@ pub fn export_pdf(pdf: &Path, dest: &str, overwrite: bool) -> Result<String> {
     })
 }
 
+pub fn save_text(dest: &str, content: &str, overwrite: bool) -> Result<String> {
+    write_out(Path::new(dest), overwrite, |tmp| {
+        std::fs::write(tmp, content)?;
+        Ok(())
+    })
+}
+
 /// A .zip of the project's own files at the top level (what arXiv, journals
 /// and Overleaf expect), without Git history or build output.
 pub async fn export_zip(root: &Path, dest: &str, overwrite: bool) -> Result<String> {

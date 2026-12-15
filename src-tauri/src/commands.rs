@@ -290,6 +290,11 @@ pub fn export_pdf(state: State<'_, AppState>, dest: String, overwrite: bool) -> 
 }
 
 #[tauri::command]
+pub fn save_text(dest: String, content: String, overwrite: bool) -> Result<String> {
+    files::save_text(&dest, &content, overwrite)
+}
+
+#[tauri::command]
 pub async fn export_zip(state: State<'_, AppState>, dest: String, overwrite: bool) -> Result<String> {
     files::export_zip(&state.root()?, &dest, overwrite).await
 }

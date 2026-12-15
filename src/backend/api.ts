@@ -212,6 +212,12 @@ export interface Backend {
   gitRestore(hash: string): Promise<Commit | null>;
   gitPush(): Promise<string>;
   gitPull(): Promise<string>;
+  /** Points "origin" at a URL, adding or replacing it. */
+  gitSetRemote(url: string): Promise<void>;
+  /** This computer's public SSH key, made on first use. */
+  sshPublicKey(): Promise<string>;
+  /** Writes a small text file anywhere (e.g. the SSH key to a USB stick). */
+  saveText(dest: string, content: string, overwrite: boolean): Promise<string>;
 
   /** Battery, Wi-Fi and which controls exist. Cheap; polled every 30 s. */
   systemStatus(): Promise<SystemStatus>;

@@ -51,6 +51,7 @@ fn main() {
             commands::import_files,
             commands::export_pdf,
             commands::export_zip,
+            commands::save_text,
             commands::compile,
             commands::cancel_compile,
             commands::read_pdf,
