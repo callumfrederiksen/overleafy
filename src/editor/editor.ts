@@ -150,8 +150,11 @@ export class Editor {
   /** Replaces a file's text (e.g. after a Git restore), keeping it undoable. */
   replaceText(path: string, text: string): void {
     const state = this.stateOf(path);
-    if (!state || state.doc.toString() === text) return;
-    const spec = { changes: { from: 0, to: state.doc.length, insert: text } };
+    if (!state) return;
+    const change = minimalChange(state.doc.toString(), text);
+    if (!change) return;
+    // Only the changed middle is replaced, so cursors and scroll stay put.
+    const spec = { changes: change };
     if (path === this.active) this.view.dispatch(spec);
     else this.states.set(path, state.update(spec).state);
   }
@@ -258,4 +261,15 @@ export class Editor {
   focus(): void {
     this.view.focus();
   }
+}
+
+/** The smallest single replacement turning `before` into `after`, or null if equal. */
+export function minimalChange(before: string, after: string): { from: number; to: number; insert: string } | null {
+  if (before === after) return null;
+  let start = 0;
+  const max = Math.min(before.length, after.length);
+  while (start < max && before.charCodeAt(start) === after.charCodeAt(start)) start++;
+  let end = 0;
+  while (end < max - start && before.charCodeAt(before.length - 1 - end) === after.charCodeAt(after.length - 1 - end)) end++;
+  return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
 }
