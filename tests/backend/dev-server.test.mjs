@@ -3,7 +3,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -120,4 +120,39 @@ test("keeps per-project settings and explains a missing main file", async () => 
   await assert.rejects(call("setProjectSettings", { settings: { mainFile: "thesis.tex", engine: "troff", shellEscape: false } }), /Unknown engine/);
   await call("renamePath", { from: "chapters/b.tex", to: "chapters/c.tex" });
   await assert.rejects(call("compile", { mainFile: "gone.tex" }), /main file gone.tex is missing/);
+});
+
+test("keeps out of .git, .overleafy and symlinks that leave the project", async () => {
+  await assert.rejects(call("writeFile", { path: ".git/hooks/post-commit", content: "#!/bin/sh\n" }), /not part of the project/);
+  await assert.rejects(call("readFile", { path: ".overleafy/project.json" }), /not part of the project/);
+  symlinkSync("/etc", path.join(projects, "thesis", "etc"));
+  await assert.rejects(call("readFile", { path: "etc/hosts" }), /outside the project/);
+  await assert.rejects(call("writeFile", { path: "etc/new.tex", content: "x" }), /outside the project/);
+  rmSync(path.join(projects, "thesis", "etc"));
+  await assert.rejects(call("writeFile", { path: "chapters", content: "x" }), /is a folder/);
+});
+
+test("a project inside an existing repo uses it, limited to its folder", async () => {
+  const outer = path.join(dir, "research");
+  mkdirSync(path.join(outer, "paper"), { recursive: true });
+  writeFileSync(path.join(outer, "data.csv"), "1,2\n");
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: outer });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "outer"], { cwd: outer });
+  writeFileSync(path.join(outer, "data.csv"), "1,2,3\n"); // an unrelated change in the outer repo
+  const project = await call("openProject", { root: path.join(outer, "paper") });
+  assert.ok(!existsSync(path.join(outer, "paper", ".git")), "no nested repo");
+  assert.ok(project.files.includes("main.tex"), "an empty folder gets a starter main.tex");
+  await call("gitCommit", { message: "Write paper" });
+  const committed = execFileSync("git", ["show", "--name-only", "--format=", "HEAD"], { cwd: outer, encoding: "utf8" });
+  assert.match(committed, /paper\/main.tex/);
+  assert.doesNotMatch(committed, /data.csv/, "the outer repo's own change is left alone");
+  const status = await call("gitStatus");
+  assert.equal(status.changes, 0);
+});
+
+test("push without a remote says what to do", async () => {
+  await assert.rejects(call("gitPush"), /no remote yet/);
+  await assert.rejects(call("gitSetRemote", { url: "ext::sh" }), /https:\/\//);
+  await call("gitSetRemote", { url: "https://example.invalid/me/paper.git" });
+  await call("gitSetRemote", { url: "https://example.invalid/me/paper2.git" });
 });

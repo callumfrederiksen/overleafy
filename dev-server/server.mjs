@@ -11,7 +11,7 @@
  */
 import { spawn, execFile } from "node:child_process";
 import { createServer } from "node:http";
-import { promises as fs, existsSync } from "node:fs";
+import { promises as fs, existsSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,6 +54,18 @@ function resolveInProject(rel) {
   if (typeof rel !== "string" || rel === "") throw new HttpError(400, "Missing path");
   const abs = path.resolve(root, rel);
   if (abs !== root && !abs.startsWith(root + path.sep)) throw new HttpError(400, `Path escapes the project: ${rel}`);
+  const first = path.relative(root, abs).split(path.sep)[0];
+  if (first === ".git" || first === ".overleafy") throw new HttpError(400, `${rel} is not part of the project's files`);
+  // A symlink inside the project must not lead outside it.
+  let existing = abs;
+  while (!existsSync(existing) && existing !== root) existing = path.dirname(existing);
+  try {
+    const real = realpathSync(existing);
+    const realRoot = realpathSync(root);
+    if (real !== realRoot && !real.startsWith(realRoot + path.sep)) throw new HttpError(400, `${rel} points outside the project`);
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+  }
   return abs;
 }
 
@@ -70,7 +82,11 @@ function run(cmd, args, { cwd, env, input } = {}) {
 }
 
 async function git(args, opts = {}) {
-  const result = await run("git", args, { cwd: requireRoot(), ...opts });
+  const result = await run("git", ["-c", "core.quotepath=false", ...args], {
+    cwd: requireRoot(),
+    ...opts,
+    env: { GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new", ...opts.env },
+  });
   if (result.code !== 0 && !opts.allowFail) {
     throw new HttpError(500, (result.stderr || result.stdout || String(result.error)).trim());
   }
@@ -202,6 +218,9 @@ async function ensureRepo(root) {
     await fs.writeFile(ignore, current + (current && !current.endsWith("\n") ? "\n" : "") + ".overleafy/\n");
   }
   if (!existsSync(path.join(root, ".git"))) {
+    // Inside an existing repo: use it, limited to this folder.
+    const inside = await run("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root });
+    if (inside.code === 0 && inside.stdout.trim() === "true") return;
     await run("git", ["init", "-q", "-b", "main"], { cwd: root });
     await run("git", ["add", "-A"], { cwd: root });
     await run("git", [...identityArgs(), "commit", "-q", "-m", "Start project"], { cwd: root });
@@ -230,6 +249,11 @@ async function openProject({ root }) {
   if (!stat?.isDirectory()) throw new HttpError(404, `Not a folder: ${abs}`);
   if (abs === "/" || abs === os.homedir()) throw new HttpError(400, "Choose a project folder, not your whole home folder");
   await checkIdentity(abs);
+  // A folder with no LaTeX yet gets the starter document.
+  if (!(await walk(abs)).some((f) => f.endsWith(".tex"))) {
+    const template = await fs.readFile(TEMPLATE, "utf8");
+    await fs.writeFile(path.join(abs, "main.tex"), template.replace("{{title}}", path.basename(abs)));
+  }
   await ensureRepo(abs);
   cancelCompile();
   state.root = abs;
@@ -320,7 +344,7 @@ async function cloneProject({ url }) {
 
 async function createProject({ name }) {
   const clean = String(name ?? "").trim();
-  if (!/^[\w][\w .-]*$/.test(clean)) throw new HttpError(400, "Use letters, numbers, spaces, dots and dashes");
+  if (!/^[\p{L}\p{N}_][\p{L}\p{N}_ .-]*$/u.test(clean)) throw new HttpError(400, "Use letters, numbers, spaces, dots and dashes");
   const root = path.join(PROJECTS_DIR, clean);
   if (existsSync(root)) throw new HttpError(409, `${root} already exists`);
   await fs.mkdir(root, { recursive: true });
@@ -529,6 +553,7 @@ async function exportZip({ dest, overwrite }) {
 
 async function writeFile({ path: rel, content }) {
   const abs = resolveInProject(rel);
+  if (existsSync(abs) && (await fs.stat(abs)).isDirectory()) throw new HttpError(400, `${rel} is a folder`);
   await fs.mkdir(path.dirname(abs), { recursive: true });
   // Write then rename, so a compile never reads a half-written file.
   const tmp = `${abs}.overleafy-tmp`;
@@ -798,7 +823,7 @@ async function syncInverse({ page, x, y }) {
 // ---------- Git ----------
 
 async function gitStatus() {
-  const { stdout } = await git(["status", "--porcelain=v2", "--branch"]);
+  const { stdout } = await git(["status", "--porcelain=v2", "--branch", "--", "."]);
   const status = { branch: "main", changes: 0, hasRemote: false, ahead: 0, behind: 0 };
   for (const line of stdout.split("\n")) {
     if (line.startsWith("# branch.head ")) status.branch = line.slice(14);
@@ -821,13 +846,13 @@ function parseCommit(line) {
 }
 
 async function gitLog({ limit }) {
-  const { stdout } = await git(["log", `-n${Number(limit) || 100}`, `--format=${LOG_FORMAT}`], { allowFail: true });
+  const { stdout } = await git(["log", `-n${Number(limit) || 100}`, `--format=${LOG_FORMAT}`, "--", "."], { allowFail: true });
   return stdout.split("\n").filter(Boolean).map(parseCommit);
 }
 
 async function gitShow({ hash }) {
   if (!/^[0-9a-f]{4,64}$/i.test(String(hash))) throw new HttpError(400, "Bad commit hash");
-  const { stdout } = await git(["show", "--format=", "--patch", "--no-color", "--find-renames", String(hash)]);
+  const { stdout } = await git(["show", "--format=", "--patch", "--no-color", "--find-renames", "--relative", String(hash), "--", "."]);
   return stdout;
 }
 
@@ -838,10 +863,10 @@ async function headCommit() {
 
 async function gitCommit({ message }) {
   const text = String(message ?? "").trim() || "Save";
-  await git(["add", "-A"]);
-  const staged = await git(["diff", "--cached", "--quiet"], { allowFail: true });
+  await git(["add", "-A", "--", "."]);
+  const staged = await git(["diff", "--cached", "--quiet", "--", "."], { allowFail: true });
   if (staged.code === 0) return null;
-  await git([...identityArgs(), "commit", "-q", "-m", text]);
+  await git([...identityArgs(), "commit", "-q", "-m", text, "--", "."]);
   return headCommit();
 }
 
@@ -850,18 +875,78 @@ async function gitRestore({ hash }) {
   const target = parseCommit((await git(["log", "-n1", `--format=${LOG_FORMAT}`, String(hash)])).stdout.trim());
   // Save anything uncommitted first, so a restore can always be undone.
   await gitCommit({ message: "Save before restore" });
-  await git(["read-tree", "-u", "--reset", target.hash]);
+  await git(["restore", "--source", target.hash, "--staged", "--worktree", "--", "."]);
   return gitCommit({ message: `Restore version ${target.shortHash}: ${target.subject}` });
 }
 
+/** Same rules as friendly_git_error in src-tauri/src/git.rs. */
+function friendlyGitError(text) {
+  if (/Could not resolve host|Network is unreachable|Connection timed out/.test(text)) {
+    return "No network connection. Connect to Wi-Fi (Ctrl+K, Wi-Fi) and try again.";
+  }
+  if (/Permission denied \(publickey\)|Authentication failed|could not read Username/.test(text)) {
+    return 'The remote refused this computer. Add its SSH key to your account (Ctrl+K, "Git: show SSH key") and use the git@ address.';
+  }
+  if (text.includes("rejected") && /fetch first|non-fast-forward/.test(text)) {
+    return "The remote has changes you do not have yet. Pull first, then push.";
+  }
+  if (/Not possible to fast-forward|divergent branches/.test(text)) {
+    return "Your work and the remote's have both changed. Overleafy cannot merge them automatically yet; ask a collaborator to pull your version, or resolve it in a terminal.";
+  }
+  if (text.includes("has no upstream branch")) return "UPSTREAM";
+  return (
+    text
+      .split("\n")
+      .map((l) => l.trim().replace(/^(fatal|error): /, ""))
+      .find((l) => l && !l.startsWith("hint:")) ?? "Git failed"
+  );
+}
+
+async function requireRemote() {
+  if (!(await git(["remote"], { allowFail: true })).stdout.trim()) {
+    throw new HttpError(
+      409,
+      'This project has no remote yet. Create an empty repository on GitHub or GitLab, then use Ctrl+K, "Git: set remote", and paste its address.',
+    );
+  }
+}
+
 async function gitPush() {
-  const { stdout, stderr } = await git(["push"]);
-  return (stdout + stderr).trim() || "Pushed";
+  await requireRemote();
+  let result = await git(["push"], { allowFail: true });
+  if (result.code !== 0 && friendlyGitError(result.stderr) === "UPSTREAM") {
+    const remote = (await git(["remote"])).stdout.split("\n")[0] || "origin";
+    result = await git(["push", "-u", remote, "HEAD"], { allowFail: true });
+  }
+  if (result.code !== 0) throw new HttpError(502, friendlyGitError(result.stderr));
+  return "Pushed";
 }
 
 async function gitPull() {
-  const { stdout, stderr } = await git(["pull", "--ff-only"]);
-  return (stdout + stderr).trim() || "Up to date";
+  await requireRemote();
+  const result = await git(["pull", "--ff-only"], { allowFail: true });
+  if (result.code === 0) return "Up to date";
+  if (result.stderr.includes("no tracking information")) throw new HttpError(409, "Nothing to pull yet: push this project once first.");
+  throw new HttpError(502, friendlyGitError(result.stderr));
+}
+
+async function gitSetRemote({ url }) {
+  if (!validCloneUrl(url)) throw new HttpError(400, "Use an https:// or git@ address, e.g. git@github.com:you/thesis.git");
+  const has = (await git(["remote", "get-url", "origin"], { allowFail: true })).code === 0;
+  await git(has ? ["remote", "set-url", "origin", url.trim()] : ["remote", "add", "origin", url.trim()]);
+  return null;
+}
+
+async function sshPublicKey() {
+  const ssh = path.join(os.homedir(), ".ssh");
+  for (const name of ["id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"]) {
+    const key = await fs.readFile(path.join(ssh, name), "utf8").catch(() => null);
+    if (key) return key.trim();
+  }
+  await fs.mkdir(ssh, { recursive: true, mode: 0o700 });
+  const result = await run("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", `overleafy@${os.hostname()}`, "-f", path.join(ssh, "id_ed25519")]);
+  if (result.code !== 0) throw new HttpError(500, result.stderr.trim());
+  return (await fs.readFile(path.join(ssh, "id_ed25519.pub"), "utf8")).trim();
 }
 
 // ---------- system ----------
@@ -965,6 +1050,8 @@ const methods = {
   gitRestore,
   gitPush,
   gitPull,
+  gitSetRemote,
+  sshPublicKey,
   systemStatus,
   wifiScan,
   wifiConnect,
