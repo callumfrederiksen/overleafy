@@ -59,4 +59,27 @@ fi
 
 # -d: let the app draw no decorations; -s: allow Ctrl+Alt+F1..F12 to
 # switch virtual terminals.
-exec cage -d -s -- /usr/bin/overleafy "$@"
+#
+# Ctrl+Q quits with status 0, which logs out. Anything else is a failure:
+# - cage gone within seconds means it could not drive the screen (e.g.
+#   NVIDIA without nvidia_drm.modeset=1): retry with software rendering,
+#   slower but usable, rather than drop back to the login screen;
+# - a crash later restarts the editor (work is saved as you type), up to
+#   three times in a row.
+log="${XDG_STATE_HOME:-$HOME/.local/state}/overleafy/session.log"
+mkdir -p "$(dirname "$log")"
+tries=0
+while :; do
+  started=$(date +%s)
+  cage -d -s -- /usr/bin/overleafy "$@" 2>>"$log"
+  code=$?
+  [ "$code" -eq 0 ] && exit 0
+  tries=$((tries + 1))
+  echo "$(date '+%F %T') overleafy-session: exit $code (attempt $tries)" >>"$log"
+  [ "$tries" -ge 4 ] && exit "$code"
+  if [ $(($(date +%s) - started)) -lt 5 ] && [ -z "${WLR_RENDERER:-}" ]; then
+    echo "$(date '+%F %T') overleafy-session: falling back to software rendering" >>"$log"
+    export WLR_RENDERER=pixman
+  fi
+  sleep 1
+done
