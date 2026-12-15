@@ -1,0 +1,29 @@
+\chapter{Introduction}
+\label{ch:intro}
+
+Coupled heat and flow problems appear in cooling design, geophysics and
+manufacturing \parencite{patankar1980,bejan2013}. Their solutions often have
+sharp layers, so a uniform mesh wastes most of its effort
+\parencite{verfurth2013}. Adaptive methods instead refine only where an
+\emph{a posteriori} estimator says the error is large
+\parencite{babuska1978,ainsworth2000}.
+
+\section{Motivation}
+\label{sec:motivation}
+\lipsum[5-20]
+
+\section{Contributions}
+\label{sec:contributions}
+This thesis makes three contributions:
+\begin{enumerate}
+  \item a residual estimator for the coupled problem (\cref{ch:methods});
+  \item a proof that it is reliable and efficient (\cref{thm:reliability});
+  \item benchmarks against uniform refinement (\cref{ch:results}).
+\end{enumerate}
+\lipsum[21-40]
+
+\section{Outline}
+\Cref{ch:background} reviews the finite element method, \cref{ch:methods}
+derives the estimator, \cref{ch:results} reports experiments and
+\cref{ch:conclusion} concludes. Proofs are in \cref{app:proofs}.
+\lipsum[41-55]

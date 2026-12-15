@@ -1,0 +1,32 @@
+\chapter{An estimator for the coupled problem}
+\label{ch:methods}
+
+\section{Residuals}
+For each element $T\in\mathcal{T}_h$ define
+\begin{equation}
+  \eta_T^2 = h_T^2\norm{f + \nabla\cdot(\kappa\nabla u_h) - \mathbf{v}_h\cdot\nabla u_h}_T^2
+  + \tfrac12\sum_{E\subset\partial T} h_E\norm{\llbracket\kappa\nabla u_h\cdot n\rrbracket}_E^2.
+  \label{eq:estimator}
+\end{equation}
+\lipsum[116-130]
+
+\section{Reliability}
+\begin{theorem}[Reliability]
+  \label{thm:reliability}
+  There is a constant $C$, independent of $h$, with
+  $\norm{u-u_h}_{1} \le C\big(\sum_T \eta_T^2\big)^{1/2}$.
+\end{theorem}
+The proof is in \cref{app:proofs}; it follows \textcite{verfurth2013}.
+\lipsum[131-145]
+
+\section{The adaptive loop}
+\Cref{fig:pipeline} shows the solve--estimate--mark--refine loop with
+Dörfler marking \parencite{dorfler1996}.
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\linewidth]{figures/pipeline.pdf}
+  \caption{The adaptive pipeline.}
+  \label{fig:pipeline}
+\end{figure}
+\lipsum[146-150]
+\lipsum[1-25]

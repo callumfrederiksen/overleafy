@@ -1,0 +1,34 @@
+\section{Method}
+\label{sec:method}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[node distance=6mm and 8mm, box/.style={draw, rounded corners, minimum width=14mm, minimum height=7mm, font=\small}]
+    \node[box] (c) {Client};
+    \node[box, right=of c] (s) {Sketch};
+    \node[box, right=of s] (a) {Server};
+    \draw[-{Latex}] (c) -- node[above, font=\scriptsize] {$g_t$} (s);
+    \draw[-{Latex}] (s) -- node[above, font=\scriptsize] {$S g_t$} (a);
+    \draw[-{Latex}] (a.south) |- ++(0,-6mm) -| node[pos=0.25, below, font=\scriptsize] {$w_{t+1}$} (c.south);
+  \end{tikzpicture}
+  \caption{Data flow of one round.}
+  \label{fig:arch}
+\end{figure}
+
+Each client compresses its gradient with a count sketch $S$ of width $w$
+and depth $d$ \citep{charikar2002}.
+
+\begin{algorithm}[t]
+  \caption{Sketched federated averaging}
+  \label{alg:sketch}
+  \KwIn{rounds $T$, clients $K$, sketch size $(w,d)$}
+  \KwOut{model $w_T$}
+  \For{$t \leftarrow 1$ \KwTo $T$}{
+    \ForEach{client $k$ in parallel}{
+      $g_k \leftarrow \nabla f_k(w_t)$\;
+      send $S g_k$ to the server\;
+    }
+    $\hat g \leftarrow \mathrm{unsketch}\big(\tfrac1K\sum_k S g_k\big)$\;
+    $w_{t+1} \leftarrow w_t - \eta \hat g$\;
+  }
+\end{algorithm}

@@ -1,0 +1,28 @@
+\chapter{Background}
+\label{ch:background}
+
+\section{The model problem}
+Let $\Omega\subset\R^2$ be a polygonal domain. We seek a temperature $u$
+and velocity $\mathbf{v}$ with
+\begin{align}
+  -\nabla\cdot(\kappa\nabla u) + \mathbf{v}\cdot\nabla u &= f && \text{in } \Omega, \label{eq:heat}\\
+  -\nu\Delta\mathbf{v} + \nabla p &= \beta u\,\mathbf{g} && \text{in } \Omega, \label{eq:flow}\\
+  \nabla\cdot\mathbf{v} &= 0 && \text{in } \Omega. \label{eq:incompressible}
+\end{align}
+This Boussinesq model is standard \parencite{bejan2013,girault1986}.
+\lipsum[56-75]
+
+\section{Finite element spaces}
+\begin{definition}
+  \label{def:lagrange}
+  For a mesh $\mathcal{T}_h$ let $V_h$ be the continuous piecewise
+  polynomials of degree $k$ on $\mathcal{T}_h$ \parencite{brenner2008,ciarlet2002}.
+\end{definition}
+\lipsum[76-95]
+
+\section{A posteriori estimation}
+Residual estimators go back to \textcite{babuska1978}; see
+\textcite{verfurth2013} and \textcite{ainsworth2000} for surveys and
+\textcite{dorfler1996,morin2000,cascon2008} for convergence of the adaptive
+loop.
+\lipsum[96-115]

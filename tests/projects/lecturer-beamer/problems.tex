@@ -1,0 +1,29 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{amsmath,amssymb}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{enumitem}
+
+% Set to true for the version with solutions.
+\newif\ifsolutions
+\solutionstrue
+
+\newcommand{\solution}[1]{\ifsolutions\par\medskip\noindent\textbf{Solution.} #1\par\fi}
+
+\title{MATH 2041 Problem Sheet 4}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{enumerate}[label=\textbf{Q\arabic*.}]
+  \item Show that $f(x) = \tfrac12 x^2$ has an $L$-Lipschitz gradient and find $L$.
+  \solution{$f'(x) = x$, so $|f'(x)-f'(y)| = |x-y|$ and $L = 1$.}
+
+  \item With $\eta = 1/L$, how many steps of gradient descent from $x_0 = 4$
+        are needed to reach $|x_k| < 10^{-3}$ for $f(x) = 2x^2$?
+  \solution{$L = 4$, so $x_{k+1} = x_k - \tfrac14\cdot 4x_k = 0$: one step.}
+
+  \item Give a function and step size for which gradient descent diverges.
+  \solution{$f(x) = x^2$ with $\eta = 2$: $x_{k+1} = -3x_k$.}
+\end{enumerate}
+\end{document}

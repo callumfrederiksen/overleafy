@@ -1,0 +1,33 @@
+# label	source (under tests/)	main file	file to edit for the warm run	PATH (session = login shell)	expected	prep (optional)
+lab-report	projects/undergrad-lab-report	main.tex	main.tex	session	ok
+thesis	projects/postgrad-thesis	main.tex	chapters/results.tex	session	ok
+thesis-plain-path	projects/postgrad-thesis	main.tex	chapters/results.tex	plain	ok
+thesis-dirs	projects/postgrad-thesis	main.tex	chapters/results.tex	session	ok	mkdirs
+thesis-dirs-plain-path	projects/postgrad-thesis	main.tex	chapters/results.tex	plain	ok	mkdirs
+paper	projects/researcher-paper	main.tex	sections/experiments.tex	session	ok
+lecture	projects/lecturer-beamer	lecture.tex	lecture.tex	session	ok
+problems	projects/lecturer-beamer	problems.tex	problems.tex	session	ok
+industry	projects/industry-report	main.tex	main.tex	session	ok
+industry-minted	projects/industry-report	minted.tex	-	session	error
+err-undefined-cs	projects/errors/undefined-control-sequence	main.tex	-	session	error
+err-missing-end	projects/errors/missing-end	main.tex	-	session	error
+err-runaway	projects/errors/runaway-argument	main.tex	-	session	error
+err-missing-package	projects/errors/missing-package	main.tex	-	session	error
+err-infinite-loop	projects/errors/infinite-loop	main.tex	-	session	timeout
+err-missing-image	projects/errors/missing-image	main.tex	-	session	error
+err-missing-bib-entry	projects/errors/missing-bib-entry	main.tex	-	session	warning
+err-missing-bib-file	projects/errors/missing-bib-file	main.tex	-	session	error
+err-missing-include	projects/errors/missing-include	main.tex	-	session	warning	mkdirs
+err-in-included-file	projects/errors/error-in-included-file	main.tex	-	session	error	mkdirs
+err-unicode	projects/errors/unicode-not-set-up	main.tex	-	session	error
+err-no-documentclass	projects/errors/no-documentclass	main.tex	-	session	error
+err-undefined-refs	projects/errors/undefined-references	main.tex	-	session	warning
+err-overfull	projects/errors/overfull-boxes	main.tex	-	session	warning
+err-empty	projects/errors/empty-file	main.tex	-	session	error
+err-bom-only	projects/errors/bom-only	main.tex	-	session	error
+err-latin1	projects/errors/latin1	main.tex	-	session	error
+err-crlf	projects/errors/crlf	main.tex	-	session	error
+gen-long-line	generated/long-line	main.tex	-	session	error
+gen-huge-5mb	generated/huge-5mb	main.tex	main.tex	session	error
+gen-binary-tex	generated/binary-tex	main.tex	-	session	error
+gen-many-files	generated/many-files	main.tex	parts/p250.tex	session	ok

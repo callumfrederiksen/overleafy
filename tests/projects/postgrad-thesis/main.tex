@@ -1,0 +1,66 @@
+\documentclass[12pt,a4paper,oneside]{report}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.5cm,bindingoffset=0.5cm]{geometry}
+\usepackage{setspace}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{stmaryrd}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{lipsum}
+\usepackage[backend=biber,style=authoryear,maxcitenames=2]{biblatex}
+\addbibresource{refs.bib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cleveref}
+
+\newtheorem{theorem}{Theorem}[chapter]
+\newtheorem{lemma}[theorem]{Lemma}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+\newcommand{\dd}{\,\mathrm{d}}
+
+\onehalfspacing
+
+% Uncomment to compile one chapter at a time:
+% \includeonly{chapters/results}
+
+\begin{document}
+
+\begin{titlepage}
+  \centering
+  \vspace*{3cm}
+  {\LARGE\bfseries Adaptive Mesh Refinement for Coupled\\ Heat and Flow Problems\par}
+  \vspace{2cm}
+  {\large A.~Postgraduate\par}
+  \vfill
+  A thesis submitted for the degree of\\ Doctor of Philosophy\\[1em]
+  School of Mathematics\\
+  \today
+\end{titlepage}
+
+\pagenumbering{roman}
+\include{frontmatter/abstract}
+\include{frontmatter/acknowledgements}
+\tableofcontents
+\listoffigures
+\listoftables
+
+\cleardoublepage
+\pagenumbering{arabic}
+\include{chapters/introduction}
+\include{chapters/background}
+\include{chapters/methods}
+\include{chapters/results}
+\include{chapters/conclusion}
+
+\appendix
+\include{appendix/proofs}
+
+\printbibliography[heading=bibintoc]
+
+\end{document}

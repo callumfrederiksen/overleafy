@@ -1,0 +1,111 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{siunitx}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{hyperref}
+\usepackage{cleveref}
+
+\sisetup{separate-uncertainty = true, per-mode = symbol}
+
+\title{PHYS 1102 Lab 3: Measuring $g$ with a Simple Pendulum}
+\author{A.~Student \\ Lab group 7, Tuesday session}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We measured the period of a simple pendulum for eight string lengths between
+\SI{0.20}{\metre} and \SI{0.90}{\metre}. A least-squares fit of $T^2$ against
+$L$ gives $g = \SI{9.79(6)}{\metre\per\second\squared}$, in agreement with the
+accepted local value of \SI{9.81}{\metre\per\second\squared}.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+For small angles a simple pendulum of length $L$ has period
+\begin{equation}
+  T = 2\pi\sqrt{\frac{L}{g}},
+  \label{eq:period}
+\end{equation}
+so a plot of $T^2$ against $L$ is a straight line of gradient $4\pi^2/g$.
+\Cref{sec:method} describes the apparatus and \cref{sec:results} the fit.
+
+\section{Method}
+\label{sec:method}
+The setup is shown in \cref{fig:setup}. A steel bob of mass
+\SI{52.3(1)}{\gram} hung from a light string clamped between two plates.
+For each length we released the bob from an angle below \ang{10} and timed
+20 oscillations with a hand stopwatch, three times.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.7\linewidth]{figures/setup.pdf}
+  \caption{Schematic of the apparatus.}
+  \label{fig:setup}
+\end{figure}
+
+\section{Results}
+\label{sec:results}
+\Cref{tab:periods} lists the mean periods. \Cref{fig:plots} shows a damped
+trace from the motion sensor and the fit of \cref{eq:period} to the data.
+
+\begin{table}[H]
+  \centering
+  \caption{Mean period for each string length.}
+  \label{tab:periods}
+  \begin{tabular}{S[table-format=1.2] S[table-format=1.3(2)] S[table-format=1.3]}
+    \toprule
+    {$L$ (\si{\metre})} & {$T$ (\si{\second})} & {$T^2$ (\si{\second\squared})} \\
+    \midrule
+    0.20 & 0.897(10) & 0.805 \\
+    0.30 & 1.099(10) & 1.208 \\
+    0.40 & 1.269(12) & 1.610 \\
+    0.50 & 1.419(12) & 2.014 \\
+    0.60 & 1.554(13) & 2.415 \\
+    0.70 & 1.679(14) & 2.819 \\
+    0.80 & 1.795(15) & 3.222 \\
+    0.90 & 1.903(15) & 3.621 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{0.48\linewidth}
+    \includegraphics[width=\linewidth]{figures/pendulum.png}
+    \caption{Angle against time.}
+    \label{fig:trace}
+  \end{subfigure}\hfill
+  \begin{subfigure}{0.48\linewidth}
+    \includegraphics[width=\linewidth]{figures/period-fit.png}
+    \caption{$T^2$ against $L$ with fit.}
+    \label{fig:fit}
+  \end{subfigure}
+  \caption{Motion-sensor trace and period fit.}
+  \label{fig:plots}
+\end{figure}
+
+The fitted gradient is \SI{4.03(3)}{\second\squared\per\metre}, so
+\begin{equation}
+  g = \frac{4\pi^2}{\text{gradient}} = \SI{9.79(6)}{\metre\per\second\squared}.
+\end{equation}
+
+\section{Discussion}
+The main uncertainty is reaction time on the stopwatch, about
+\SI{0.2}{\second} per start or stop, which timing 20 oscillations reduces to
+\SI{0.01}{\second} per period. Air resistance damps the motion
+(\cref{fig:trace}) but changes the period by less than \SI{0.1}{\percent}.
+
+\section{Conclusion}
+Our value of $g$ agrees with the accepted value within one standard
+uncertainty.
+
+\end{document}

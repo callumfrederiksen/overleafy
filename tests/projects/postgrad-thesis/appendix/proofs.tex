@@ -1,0 +1,12 @@
+\chapter{Proofs}
+\label{app:proofs}
+
+\begin{proof}[Proof of \cref{thm:reliability}]
+Let $e = u - u_h$. By Galerkin orthogonality and the Clément interpolant
+$I_h$ \parencite{clement1975},
+\begin{equation*}
+  \norm{e}_1^2 \lesssim \sum_{T} \eta_T \norm{e - I_h e}_{\omega_T}
+  \lesssim \Big(\sum_T \eta_T^2\Big)^{1/2}\norm{e}_1. \qedhere
+\end{equation*}
+\end{proof}
+\lipsum[131-150]
