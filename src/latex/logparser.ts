@@ -254,9 +254,29 @@ const UNICODE_FOR: Record<string, string> = {
   "€": "\\euro (package eurosym)",
 };
 
+const IMAGE = /\.(png|jpe?g|pdf|eps|svg|gif|tiff?)$/i;
+const NOT_TEXT = "This file contains bytes that are not UTF-8 text.";
+/** Messages that say something about a whole file: shown once per file. */
+const ONCE_PER_FILE = new Set([NOT_TEXT, "This file has no \\documentclass."]);
+
+function missingImage(file: string): Explained {
+  return {
+    message: `Image ${file} was not found.`,
+    hint: "Check the name in \\includegraphics (paths start from the main file's folder), or add the image with Ctrl+Shift+I.",
+    token: file,
+  };
+}
+
 /** Rewrites a raw TeX error into a readable message with a hint. */
 export function explainError(raw: string, context: string, extraCommands: string[] = []): Explained {
   const text = raw.replace(/^LaTeX Error: /, "").trim();
+
+  if (/^Invalid UTF-8 byte/.test(text) || /^Unicode character \S+ \(U\+(00[01][0-9A-F]|007F)\)/.test(text)) {
+    return {
+      message: NOT_TEXT,
+      hint: "If it is a .tex file saved in another encoding, open it to convert it to UTF-8. If it is not a text file, it should not be \\input.",
+    };
+  }
 
   let n = /^Unicode character (.+?) \((U\+[0-9A-F]+)\)/.exec(text);
   if (n) {
@@ -321,7 +341,8 @@ export function explainError(raw: string, context: string, extraCommands: string
     };
   }
 
-  let m = /^File `([^']+)' not found/.exec(text);
+  let m = /^(?:Package (?:pdftex|luatex|xetex|dvipdfmx)\.def Error: )?File [`']([^']+)' not found/.exec(text);
+  if (m && IMAGE.test(m[1])) return missingImage(m[1]);
   if (m) {
     const file = m[1];
     if (/\.(sty|cls)$/.test(file)) {
@@ -411,7 +432,7 @@ export function parseLog(log: string, options: ParseOptions): Diagnostic[] {
   const extra = options.extraCommands ?? [];
 
   const push = (d: Diagnostic) => {
-    const key = `${d.file}:${d.line}:${d.severity}:${d.message}`;
+    const key = ONCE_PER_FILE.has(d.message) ? `${d.file}:${d.message}` : `${d.file}:${d.line}:${d.severity}:${d.message}`;
     if (seen.has(key)) return;
     seen.add(key);
     out.push(d);
@@ -611,7 +632,13 @@ export function parseLog(log: string, options: ParseOptions): Diagnostic[] {
   // After an error, undefined references and citations are only noise: the
   // run stopped before the bibliography and cross-references were made.
   const hasErrors = fatal || out.some((d) => d.severity === "error");
-  const kept = hasErrors ? out.filter((d) => !/^(Reference|Citation) .* is not defined\.$/.test(d.message)) : out;
+  const errorAt = new Set(out.filter((d) => d.severity === "error").map((d) => `${d.file}:${d.line}`));
+  const kept = out.filter(
+    (d) =>
+      !(hasErrors && /^(Reference|Citation) .* is not defined\.$/.test(d.message)) &&
+      // "File x not found" warnings repeat an error on the same line.
+      !(d.severity === "warning" && /^(File|Image) .* (not found|was not found)\.$/.test(d.message) && errorAt.has(`${d.file}:${d.line}`)),
+  );
 
   return kept
     .sort((a, b) =>

@@ -124,9 +124,9 @@ describe("parseLog on real logs", () => {
     expect(errors[0].line).toBe(line);
   });
 
-  it("explains a missing \\documentclass once per line, not the font error", () => {
+  it("explains a missing \\documentclass once, not the font error", () => {
     const d = parseLog(fixture("err-no-documentclass"), opts);
-    expect(d.map((x) => x.message)).toEqual(["This file has no \\documentclass.", "This file has no \\documentclass."]);
+    expect(d.map((x) => x.message)).toEqual(["This file has no \\documentclass."]);
   });
 
   it("suggests what to type for Unicode characters", () => {
@@ -173,6 +173,18 @@ describe("parseLog on real logs", () => {
     const d = parseLog(log, { ...opts, source });
     expect(d[0]).toMatchObject({ line: 3, severity: "error", message: "The bibliography file gone.bib was not found." });
     expect(d.some((x) => x.message.startsWith("Citation"))).toBe(false);
+  });
+
+  it("explains a missing image once", () => {
+    expect(parseLog(fixture("err-missing-image"), opts)).toMatchObject([
+      { line: 6, severity: "error", message: "Image figures/nope.png was not found.", token: "figures/nope.png" },
+    ]);
+  });
+
+  it("says once that a binary file is not text, instead of every bad byte", () => {
+    const d = parseLog(fixture("gen-binary-tex"), opts);
+    expect(d.filter((x) => x.message.includes("not UTF-8"))).toHaveLength(1);
+    expect(d.length).toBeLessThan(10);
   });
 
   it("caps the number of diagnostics", () => {
