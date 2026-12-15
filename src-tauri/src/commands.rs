@@ -102,7 +102,11 @@ pub async fn open_project(state: State<'_, AppState>, root: String) -> Result<Pr
 }
 
 #[tauri::command]
-pub async fn create_project(state: State<'_, AppState>, name: String) -> Result<Project> {
+pub async fn create_project(
+    state: State<'_, AppState>,
+    name: String,
+    files: Option<std::collections::BTreeMap<String, String>>,
+) -> Result<Project> {
     let name = name.trim().to_string();
     if !project::valid_project_name(&name) {
         return Err(Error::msg("Use letters, numbers, spaces, dots and dashes"));
@@ -112,7 +116,10 @@ pub async fn create_project(state: State<'_, AppState>, name: String) -> Result<
         return Err(Error::msg(format!("{} already exists", root.display())));
     }
     std::fs::create_dir_all(&root)?;
-    std::fs::write(root.join("main.tex"), project::TEMPLATE.replace("{{title}}", &name))?;
+    if let Err(error) = project::write_template(&root, &name, files.as_ref()) {
+        let _ = std::fs::remove_dir_all(&root);
+        return Err(error);
+    }
     open_root(&state, &root).await
 }
 

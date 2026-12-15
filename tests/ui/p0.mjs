@@ -117,8 +117,12 @@ try {
     await page.shot(path.join(out, "01-start.png"));
   });
 
-  await step("Ctrl+N creates a project that compiles", async () => {
+  await step("Ctrl+N picks a template, names the project, and it compiles", async () => {
     await page.key("Ctrl+n");
+    await page.waitFor("[...document.querySelectorAll('.palette-item')].some(li => li.textContent.includes('Thesis'))", 5000, "template list");
+    await page.shot(path.join(out, "02-templates.png"));
+    await choose("Article");
+    await page.waitFor("document.querySelector('.palette input')?.placeholder.includes('article')", 5000, "name prompt");
     await page.type("Lab report");
     await page.key("Enter");
     await page.waitFor("document.querySelector('.cm-content')");

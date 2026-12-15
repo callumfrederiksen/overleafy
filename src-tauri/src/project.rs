@@ -14,6 +14,23 @@ pub const VIEW_DIR: &str = ".overleafy/view";
 
 pub const TEMPLATE: &str = include_str!("../../templates/article/main.tex");
 
+/// Writes a new project's files: a template's (paths checked to stay inside
+/// the project) or the starter article.
+pub fn write_template(root: &Path, name: &str, files: Option<&std::collections::BTreeMap<String, String>>) -> Result<()> {
+    let Some(files) = files.filter(|f| !f.is_empty()) else {
+        std::fs::write(root.join("main.tex"), TEMPLATE.replace("{{title}}", name))?;
+        return Ok(());
+    };
+    for (path, text) in files {
+        let abs = resolve_in(root, path)?;
+        if let Some(parent) = abs.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(abs, text)?;
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
@@ -407,6 +424,22 @@ mod tests {
         std::fs::write(dir.join("fig (2).png"), "").unwrap();
         assert_eq!(unique_path(&dir, "fig.png"), dir.join("fig (3).png"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn writes_templates_inside_the_project_only() {
+        let root = std::env::temp_dir().join(format!("overleafy-tpl-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut files = std::collections::BTreeMap::new();
+        files.insert("chapters/a.tex".to_string(), "x".to_string());
+        write_template(&root, "T", Some(&files)).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("chapters/a.tex")).unwrap(), "x");
+        files.insert("../escape.tex".to_string(), "y".to_string());
+        assert!(write_template(&root, "T", Some(&files)).is_err());
+        assert!(!root.parent().unwrap().join("escape.tex").exists());
+        write_template(&root, "Mine", None).unwrap();
+        assert!(std::fs::read_to_string(root.join("main.tex")).unwrap().contains("Mine"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -12,7 +12,7 @@ export function tauriBackend(): Backend {
     quit: () => invoke("quit"),
     listProjects: () => invoke("list_projects"),
     openProject: (root) => invoke("open_project", { root }),
-    createProject: (name) => invoke("create_project", { name }),
+    createProject: (name, files) => invoke("create_project", { name, files: files ?? null }),
     setProjectSettings: (settings) => invoke("set_project_settings", { settings }),
     importProject: (source) => invoke("import_project", { source }),
     cloneProject: (url) => invoke("clone_project", { url }),

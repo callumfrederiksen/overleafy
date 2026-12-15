@@ -11,6 +11,7 @@ import { SpellChecker, WorkerEngine } from "./spell/checker";
 import { misspellings } from "./editor/spelling";
 import { replaceAll, searchFiles } from "./latex/search";
 import { SNIPPETS } from "./editor/snippets";
+import { type Template, TEMPLATES, templateFiles } from "./templates";
 import { countWords, documentFiles, outline, wordCounts } from "./latex/outline";
 import { HistoryOverlay } from "./ui/history";
 import { Palette, type PaletteItem } from "./ui/palette";
@@ -267,11 +268,19 @@ export class App {
 
   private promptNewProject(): void {
     this.palette.open({
-      placeholder: "Name the new project",
+      placeholder: "New project: what are you writing?",
+      items: TEMPLATES.map((t) => ({ label: t.title, detail: t.description, navigates: true, run: () => this.promptProjectName(t) })),
+    });
+  }
+
+  private promptProjectName(template: Template): void {
+    this.palette.open({
+      placeholder: `Name the new ${template.title.toLowerCase()}`,
+      heading: "Letters, numbers, spaces, dots and dashes. It is also the folder name in ~/Overleafy.",
       onSubmitText: async (name) => {
         if (!name) return;
         try {
-          const project = await this.backend.createProject(name);
+          const project = await this.backend.createProject(name, templateFiles(template, name));
           await this.openProject(project.root);
         } catch (e) {
           showError(errorMessage(e));

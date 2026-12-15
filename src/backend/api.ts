@@ -141,8 +141,11 @@ export interface Backend {
   listProjects(): Promise<ProjectSummary[]>;
   /** Opens a folder as the current project, making it a Git repo if needed. */
   openProject(root: string): Promise<Project>;
-  /** Creates a new project from the starter template in the default folder. */
-  createProject(name: string): Promise<Project>;
+  /**
+   * Creates a new project in the default folder, with the given files (from
+   * a template), or the starter article when none are given.
+   */
+  createProject(name: string, files?: Record<string, string>): Promise<Project>;
 
   /** Saves per-project settings in .overleafy/project.json (not in Git). */
   setProjectSettings(settings: ProjectSettings): Promise<ProjectSettings>;

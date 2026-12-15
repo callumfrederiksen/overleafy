@@ -343,14 +343,28 @@ async function cloneProject({ url }) {
   return openProject({ root: dest });
 }
 
-async function createProject({ name }) {
+async function createProject({ name, files }) {
   const clean = String(name ?? "").trim();
   if (!/^[\p{L}\p{N}_][\p{L}\p{N}_ .-]*$/u.test(clean)) throw new HttpError(400, "Use letters, numbers, spaces, dots and dashes");
   const root = path.join(PROJECTS_DIR, clean);
   if (existsSync(root)) throw new HttpError(409, `${root} already exists`);
   await fs.mkdir(root, { recursive: true });
-  const template = await fs.readFile(TEMPLATE, "utf8");
-  await fs.writeFile(path.join(root, "main.tex"), template.replace("{{title}}", clean));
+  try {
+    if (files && typeof files === "object" && Object.keys(files).length) {
+      for (const [rel, text] of Object.entries(files)) {
+        const abs = path.resolve(root, rel);
+        if (!abs.startsWith(`${root}${path.sep}`) || rel.split(/[\\/]/)[0] === ".git") throw new HttpError(400, `${rel} is outside the project`);
+        await fs.mkdir(path.dirname(abs), { recursive: true });
+        await fs.writeFile(abs, String(text));
+      }
+    } else {
+      const template = await fs.readFile(TEMPLATE, "utf8");
+      await fs.writeFile(path.join(root, "main.tex"), template.replace("{{title}}", clean));
+    }
+  } catch (error) {
+    await fs.rm(root, { recursive: true, force: true });
+    throw error;
+  }
   return openProject({ root });
 }
 
