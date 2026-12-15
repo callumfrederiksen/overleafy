@@ -9,7 +9,7 @@
     "dev:backend": "node dev-server/server.mjs",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run && node --test tests/backend/",
     "tauri": "tauri"
   },
   "dependencies": {
