@@ -18,3 +18,4 @@ packaging/*.tar.gz
 # Overleafy build output inside LaTeX projects
 .overleafy/
 .claude/worktrees/
+tests/ui/out/
