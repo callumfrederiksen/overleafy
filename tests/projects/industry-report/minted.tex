@@ -1,0 +1,9 @@
+% The same listing with minted, which needs -shell-escape and Pygments.
+% Overleafy compiles without -shell-escape, so this is expected to fail
+% with a clear message until minted is enabled for the project.
+\documentclass[11pt,a4paper]{article}
+\usepackage{minted}
+\begin{document}
+\section{Throughput code}
+\inputminted[linenos]{python}{code/pipeline.py}
+\end{document}

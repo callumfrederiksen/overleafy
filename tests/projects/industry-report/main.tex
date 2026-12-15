@@ -1,0 +1,51 @@
+\documentclass[11pt,a4paper]{report}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[acronym,toc]{glossaries}
+\usepackage{siunitx}
+\usepackage{hyperref}
+\usepackage{cleveref}
+
+\lstset{basicstyle=\ttfamily\small, breaklines=true, frame=single,
+  keywordstyle=\color{blue!60!black}\bfseries, commentstyle=\color{gray}, numbers=left, numberstyle=\tiny}
+
+\makeglossaries
+\newacronym{etl}{ETL}{extract, transform, load}
+\newacronym{sla}{SLA}{service-level agreement}
+\newglossaryentry{throughput}{name=throughput, description={rows processed per second}}
+
+\title{Data Platform Quarterly Report\\\large Q3 2026}
+\author{Platform Engineering}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\chapter{Summary}
+Nightly \gls{etl} jobs met their \gls{sla} on 89 of 92 days. Average
+\gls{throughput} rose \SI{18}{\percent}; see \cref{fig:throughput}.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.8\linewidth]{figures/throughput.png}
+  \caption{Rows per second over the quarter.}
+  \label{fig:throughput}
+\end{figure}
+
+\chapter{Implementation}
+The throughput metric is computed by:
+\lstinputlisting[language=Python, caption={code/pipeline.py}]{code/pipeline.py}
+
+Configuration excerpt:
+\begin{lstlisting}[language=bash]
+# run nightly at 02:00
+0 2 * * * /opt/etl/run --all --notify
+\end{lstlisting}
+
+\printglossaries
+\end{document}
