@@ -12,6 +12,19 @@ import { misspellings } from "./editor/spelling";
 import { replaceAll, searchFiles } from "./latex/search";
 import { SNIPPETS } from "./editor/snippets";
 import { type Template, TEMPLATES, templateFiles } from "./templates";
+import {
+  type BibEntry,
+  chooseBibFile,
+  citeInsertion,
+  existingKey,
+  formatEntry,
+  isbnEntry,
+  makeKey,
+  parseBibtex,
+  parseIdentifier,
+  tidyArxiv,
+  wireBibliography,
+} from "./latex/lookup";
 import { countWords, documentFiles, outline, wordCounts } from "./latex/outline";
 import { HistoryOverlay } from "./ui/history";
 import { Palette, type PaletteItem } from "./ui/palette";
@@ -883,6 +896,111 @@ export class App {
   // ---------- outline and word count ----------
 
   /** The document's .tex files in reading order, with their latest text. */
+  private promptAddReference(): void {
+    this.palette.open(
+      {
+        placeholder: "Paste a DOI, arXiv id or ISBN, e.g. 10.1093/comjnl/27.2.97",
+        heading: "Adds a BibTeX entry to your bibliography. Needs the internet; nothing else does.",
+        onSubmitText: (text) => this.addReference(text),
+      },
+      () => this.editor.focus(),
+    );
+  }
+
+  private async addReference(text: string): Promise<void> {
+    if (!this.project || !text) return;
+    const ident = parseIdentifier(text);
+    if (!ident) {
+      showError(`"${text}" is not a DOI, arXiv id or ISBN.`);
+      return;
+    }
+    const target = chooseBibFile(
+      this.documentTexts().map((d) => d.text),
+      this.project.files,
+    );
+    const exists = this.project.files.includes(target.path);
+    const bib = (this.editor.isOpen(target.path) ? this.editor.text(target.path) : exists ? await this.backend.readFile(target.path).catch(() => "") : "") ?? "";
+    // Where the cursor was, to cite there if it is inside \cite{...}.
+    const citingIn = this.editor.activePath;
+    const cite = citingIn?.endsWith(".tex") ? citeInsertion(this.editor.text(citingIn) ?? "", this.editor.cursorOffset()) : null;
+
+    const already = existingKey(bib, ident);
+    if (already) {
+      this.citeKey(citingIn, cite, already);
+      this.topbar.flash(`Already in ${target.path} as ${already}`);
+      return;
+    }
+
+    this.topbar.flash(`Looking up ${ident.id}…`, 20_000);
+    let entry: BibEntry | null;
+    try {
+      if (ident.kind === "isbn") entry = isbnEntry(await this.backend.lookupReference("isbn", ident.id), ident.id);
+      else {
+        const doi = ident.kind === "arxiv" ? `10.48550/arXiv.${ident.id}` : ident.id;
+        const parsed = parseBibtex(await this.backend.lookupReference("doi", doi));
+        entry = parsed && ident.kind === "arxiv" ? tidyArxiv(parsed, ident.id) : parsed;
+      }
+    } catch (e) {
+      this.topbar.flash("");
+      showError(errorMessage(e));
+      return;
+    }
+    if (!entry) {
+      this.topbar.flash("");
+      showError(`The record for ${ident.id} could not be read as a reference.`);
+      return;
+    }
+    entry.key = makeKey(entry, this.index.citeKeys());
+    const addition = `${bib && !bib.endsWith("\n\n") ? (bib.endsWith("\n") ? "\n" : "\n\n") : ""}${formatEntry(entry)}`;
+    // Cite first: the cursor may be in the main file, which may change next.
+    this.citeKey(citingIn, cite, entry.key);
+    let wired = false;
+    try {
+      await this.writeText(target.path, bib + addition);
+      if (!exists) await this.refreshFiles();
+      if (!target.declared) {
+        // The document has no bibliography yet: set one up so it shows.
+        const main = this.project.mainFile;
+        const mainText = this.editor.isOpen(main) ? this.editor.text(main) : await this.backend.readFile(main).catch(() => null);
+        const next = mainText == null ? null : wireBibliography(mainText, target.path);
+        if (next) {
+          await this.writeText(main, next);
+          wired = true;
+        }
+      }
+    } catch (e) {
+      this.topbar.flash("");
+      showError(errorMessage(e));
+      return;
+    }
+    await this.flush();
+    void this.compileNow();
+    this.topbar.flash(
+      wired
+        ? `Added ${entry.key} to ${target.path} and set up the bibliography`
+        : target.declared
+          ? `Added ${entry.key} to ${target.path}`
+          : `Added ${entry.key} to ${target.path}, which the document does not use yet`,
+      5000,
+    );
+  }
+
+  /** Changes a project file through the editor when it is open (undoable), else on disk. */
+  private async writeText(path: string, text: string): Promise<void> {
+    if (this.editor.isOpen(path)) {
+      this.editor.replaceText(path, text);
+      this.dirty.add(path);
+    } else await this.backend.writeFile(path, text);
+    this.index.update(path, text);
+    this.changedSinceCommit.add(path);
+  }
+
+  /** Puts a key into the \cite{...} the cursor was in, if it still is. */
+  private citeKey(path: string | null, cite: ReturnType<typeof citeInsertion>, key: string): void {
+    if (!path || !cite || this.editor.activePath !== path || this.editor.cursorOffset() !== cite.at) return;
+    this.editor.replaceRange(cite.at, cite.at, cite.text(key));
+  }
+
   private documentTexts(): { path: string; text: string }[] {
     if (!this.project) return [];
     const read = (path: string) => this.editor.text(path) ?? this.index.text(path);
@@ -1696,6 +1814,13 @@ export class App {
             },
             () => this.editor.focus(),
           ),
+      },
+      {
+        id: "reference.add",
+        title: "Add reference from DOI, arXiv or ISBN (online)",
+        key: "Ctrl+Shift+B",
+        when: inProject,
+        run: () => this.promptAddReference(),
       },
       { id: "outline", title: "Outline: go to section", key: "Ctrl+Shift+O", when: inProject, run: () => this.showOutline() },
       { id: "wordcount", title: "Word count", key: "Ctrl+Shift+C", when: inProject, run: () => this.showWordCount() },

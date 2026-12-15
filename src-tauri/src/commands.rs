@@ -421,6 +421,13 @@ pub async fn git_set_remote(state: State<'_, AppState>, url: String) -> Result<(
 }
 
 /// This machine's public SSH key, made on first use, to add to GitHub or
+/// Fetches a reference online: BibTeX for a DOI, Open Library JSON for an
+/// ISBN. The only network use outside Git, and only when asked.
+#[tauri::command]
+pub async fn lookup_reference(kind: String, id: String) -> Result<String> {
+    crate::lookup::fetch(&kind, &id).await
+}
+
 /// GitLab so push and pull work without a password.
 #[tauri::command]
 pub async fn ssh_public_key() -> Result<String> {

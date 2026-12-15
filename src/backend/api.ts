@@ -219,6 +219,12 @@ export interface Backend {
   gitSetRemote(url: string): Promise<void>;
   /** This computer's public SSH key, made on first use. */
   sshPublicKey(): Promise<string>;
+  /**
+   * Looks a reference up online, only when the user asks: BibTeX from
+   * doi.org for a DOI (arXiv ids too, as 10.48550/arXiv.<id>), Open Library
+   * JSON for an ISBN. Rejects with a clear message when offline.
+   */
+  lookupReference(kind: "doi" | "isbn", id: string): Promise<string>;
   /** Installed spelling dictionaries, e.g. ["en_GB", "en_US"]. */
   dictionaries(): Promise<string[]>;
   /** A Hunspell dictionary's files, for the spell checker. */

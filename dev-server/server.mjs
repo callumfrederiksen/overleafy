@@ -1206,6 +1206,47 @@ async function gitSetRemote({ url }) {
   return null;
 }
 
+// Same rules and messages as src-tauri/src/lookup.rs.
+const LOOKUP_OFFLINE = "You're offline. Looking up a reference needs the internet; everything else works without it.";
+
+async function lookupReference({ kind, id }) {
+  id = String(id ?? "");
+  let url, accept;
+  if (kind === "doi") {
+    if (!/^10\.[^\s\p{C}]*\//u.test(id) || id.length >= 300) throw new HttpError(400, `${id} is not a DOI`);
+    url = `https://doi.org/${id.replace(/[^A-Za-z0-9\-._~/:;()]/g, (c) => [...Buffer.from(c)].map((b) => `%${b.toString(16).toUpperCase().padStart(2, "0")}`).join(""))}`;
+    accept = "application/x-bibtex; charset=utf-8";
+  } else if (kind === "isbn") {
+    if (!/^(\d{9}[\dX]|\d{13})$/.test(id)) throw new HttpError(400, `${id} is not an ISBN`);
+    url = `https://openlibrary.org/api/books?bibkeys=ISBN:${id}&format=json&jscmd=data`;
+    accept = "application/json";
+  } else throw new HttpError(400, `Unknown kind of reference ${kind}`);
+  const what = kind === "doi" ? "DOI" : "ISBN";
+  const notFound = `No record found for ${what} ${id}. Check it for typos.`;
+
+  // Tests: canned answers from a folder; a missing file means offline.
+  if (process.env.OVERLEAFY_LOOKUP_DIR) {
+    const file = path.join(process.env.OVERLEAFY_LOOKUP_DIR, `${kind}-${id.replace(/[^\w.-]/g, "_")}.txt`);
+    const body = await fs.readFile(file, "utf8").catch(() => null);
+    if (body === null) throw new HttpError(503, LOOKUP_OFFLINE);
+    if (body.trim() === "404" || (kind === "isbn" && body.trim() === "{}")) throw new HttpError(404, notFound);
+    return body;
+  }
+
+  let response;
+  try {
+    response = await fetch(url, { headers: { accept, "user-agent": "Overleafy (LaTeX editor)" }, signal: AbortSignal.timeout(15000) });
+  } catch {
+    throw new HttpError(503, LOOKUP_OFFLINE);
+  }
+  if (response.status === 404) throw new HttpError(404, notFound);
+  if (response.status === 429 || response.status === 503) throw new HttpError(503, "The lookup service is busy. Try again in a minute.");
+  if (!response.ok) throw new HttpError(502, `Looking up ${id} failed (the service answered ${response.status}).`);
+  const body = await response.text();
+  if (kind === "isbn" && body.trim() === "{}") throw new HttpError(404, notFound);
+  return body;
+}
+
 async function sshPublicKey() {
   const ssh = path.join(os.homedir(), ".ssh");
   for (const name of ["id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"]) {
@@ -1324,6 +1365,7 @@ const methods = {
   gitPull,
   gitSetRemote,
   sshPublicKey,
+  lookupReference,
   systemStatus,
   wifiScan,
   wifiConnect,

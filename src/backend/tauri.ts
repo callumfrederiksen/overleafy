@@ -46,6 +46,7 @@ export function tauriBackend(): Backend {
     gitPull: () => invoke("git_pull"),
     gitSetRemote: (url) => invoke("git_set_remote", { url }),
     sshPublicKey: () => invoke("ssh_public_key"),
+    lookupReference: (kind, id) => invoke("lookup_reference", { kind, id }),
     dictionaries: () => invoke("dictionaries"),
     dictionary: (lang) => invoke("dictionary", { lang }),
     saveText: (dest, content, overwrite) => invoke("save_text", { dest, content, overwrite }),

@@ -9,6 +9,7 @@ mod compile;
 mod error;
 mod files;
 mod git;
+mod lookup;
 mod preamble;
 mod project;
 mod spell;
@@ -70,6 +71,7 @@ fn main() {
             commands::git_pull,
             commands::git_set_remote,
             commands::ssh_public_key,
+            commands::lookup_reference,
             commands::system_status,
             commands::wifi_scan,
             commands::wifi_connect,

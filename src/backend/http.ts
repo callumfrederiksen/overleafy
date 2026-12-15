@@ -61,6 +61,7 @@ export function httpBackend(base = "/api"): Backend {
     gitPull: () => call("gitPull"),
     gitSetRemote: (url) => call("gitSetRemote", { url }),
     sshPublicKey: () => call("sshPublicKey"),
+    lookupReference: (kind, id) => call("lookupReference", { kind, id }),
     dictionaries: () => call("dictionaries"),
     dictionary: (lang) => call("dictionary", { lang }),
     saveText: (dest, content, overwrite) => call("saveText", { dest, content, overwrite }),

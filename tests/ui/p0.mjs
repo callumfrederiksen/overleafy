@@ -21,6 +21,14 @@ mkdirSync(out, { recursive: true });
 const base = process.platform === "darwin" ? "/private/tmp" : os.tmpdir();
 const dir = mkdtempSync(path.join(base, "overleafy-ui-"));
 const home = path.join(dir, "home");
+
+function hasImage(name) {
+  try {
+    return execFileSync("docker", ["image", "inspect", name], { stdio: "ignore" }) !== undefined;
+  } catch {
+    return false;
+  }
+}
 const projects = path.join(home, "Overleafy");
 const usb = path.join(dir, "media", "STICK");
 for (const d of [projects, path.join(home, "Documents"), path.join(home, "Downloads"), usb]) mkdirSync(d, { recursive: true });
@@ -47,9 +55,13 @@ const env = {
   OVERLEAFY_FAKE_DRIVE: usb,
   // A small dictionary of the words these journeys type, standing in for hunspell-en_gb.
   OVERLEAFY_HUNSPELL_DIR: path.join(repo, "tests/ui/fixtures/hunspell"),
+  // Canned doi.org answers; anything else behaves as offline.
+  OVERLEAFY_LOOKUP_DIR: path.join(repo, "tests/ui/fixtures/lookup"),
   OVERLEAFY_COMPILE_TIMEOUT: "25",
   XDG_CONFIG_HOME: path.join(home, ".config"),
   PATH: `${path.join(repo, "tests/ui/shims")}:${process.env.PATH}`,
+  // The full TeX Live image from tests/arch (with biber) when it is built.
+  OVERLEAFY_TEX_IMAGE: process.env.OVERLEAFY_TEX_IMAGE ?? (hasImage("overleafy-e2e-full") ? "overleafy-e2e-full" : "overleafy-tex"),
 };
 const backend = spawn(process.execPath, ["dev-server/server.mjs"], { cwd: repo, env, stdio: ["ignore", "pipe", "inherit"] });
 const vite = spawn("npx", ["vite", "--host", "127.0.0.1", "--port", String(uiPort), "--strictPort"], { cwd: repo, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -368,6 +380,48 @@ try {
       5000,
       "fields filled",
     );
+  });
+
+  await step("a DOI becomes a cited reference; offline says so plainly", async () => {
+    await page.key("Ctrl+p");
+    await choose("report.tex");
+    await page.waitFor("document.querySelector('.tab[aria-selected=true]')?.textContent.includes('report.tex')");
+    // Before \\end{document}, as a writer would.
+    await page.key("Ctrl+End");
+    for (let i = 0; i < 10 && !(await page.eval("document.querySelector('.cm-activeLine')?.textContent.startsWith('\\\\end{document}')")); i++) {
+      await page.key("ArrowUp");
+    }
+    await page.key("Home");
+    await page.type("See \\cite{}\n");
+    await page.key("Escape"); // closes the completion list
+    await page.key("ArrowLeft");
+    await page.key("ArrowLeft");
+    await page.key("Ctrl+Shift+b");
+    await page.type("https://doi.org/10.1093/comjnl/27.2.97");
+    await page.key("Enter");
+    await page.waitFor("(document.querySelector('.session-flash')?.textContent ?? '').includes('Added knuth1984literate to refs.bib and set up the bibliography')", 10000, "added to refs.bib");
+    await page.shot(path.join(out, "17-reference.png"));
+    await page.waitFor("document.querySelector('.cm-content').innerText.includes('\\\\cite{knuth1984literate}')", 5000, "cited where the cursor was");
+    const bib = readFileSync(path.join(projects, "Lab report/refs.bib"), "utf8");
+    if (!bib.includes("@article{knuth1984literate,") || !/journal\s+= \{The Computer Journal\}/.test(bib)) throw new Error(`refs.bib is:\n${bib}`);
+    // The bibliography was set up, and the citation resolves in the PDF.
+    await page.waitFor("document.querySelector('.cm-content').innerText.includes('\\\\addbibresource{refs.bib}')", 5000, "bibliography set up");
+    await waitCompiled();
+    const bbl = path.join(projects, "Lab report/.overleafy/build/report.bbl");
+    if (!existsSync(bbl) || !readFileSync(bbl, "utf8").includes("Literate Programming")) throw new Error("the reference is not in the compiled bibliography");
+
+    // The same DOI again is not added twice.
+    await page.key("Ctrl+Shift+b");
+    await page.type("10.1093/comjnl/27.2.97");
+    await page.key("Enter");
+    await page.waitFor("(document.querySelector('.session-flash')?.textContent ?? '').includes('Already in refs.bib as knuth1984literate')", 10000, "not added twice");
+
+    // No connection: a plain explanation, and nothing written.
+    await page.key("Ctrl+Shift+b");
+    await page.type("arXiv:1706.03762");
+    await page.key("Enter");
+    await page.waitFor("document.querySelector('.toast')?.textContent.includes(\"You're offline\")", 10000, "offline message");
+    if (readFileSync(path.join(projects, "Lab report/refs.bib"), "utf8") !== bib) throw new Error("refs.bib changed while offline");
   });
 
   await step("shutdown asks first and Escape cancels", async () => {
