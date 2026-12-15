@@ -132,6 +132,9 @@ impl Compiler {
         let view_dir = root.join(VIEW_DIR);
         tokio::fs::create_dir_all(&build_dir).await?;
         tokio::fs::create_dir_all(&view_dir).await?;
+        // TeX writes each \include's .aux beside it under -outdir, so
+        // \include{chapters/intro} needs build/chapters/ to exist.
+        mirror_folders(root, &build_dir);
         let stem = stem_of(main_file);
         let view_pdf = view_dir.join(format!("{stem}.pdf"));
 
@@ -160,11 +163,16 @@ impl Compiler {
         args.push(format!("-outdir={BUILD_DIR}"));
         args.push(main_file.into());
 
+        // A log left from an earlier run must never be read as this run's.
+        let log_path = build_dir.join(format!("{stem}.log"));
+        let _ = tokio::fs::remove_file(&log_path).await;
+
         let started = Instant::now();
         let started_wall = SystemTime::now();
         let spawned = Command::new("latexmk")
             .args(&args)
             .current_dir(root)
+            .env("PATH", tex_path())
             // Unwrapped log lines make the log parseable.
             .env("max_print_line", "10000")
             .env("error_line", "254")
@@ -222,13 +230,24 @@ impl Compiler {
         }
 
         // TeX logs are not always UTF-8 (Latin-1 input files echo into them).
-        let log = match tokio::fs::read(build_dir.join(format!("{stem}.log"))).await {
+        let latexmk_output = output
+            .as_ref()
+            .map(|o| format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+            .unwrap_or_default();
+        let mut log = match tokio::fs::read(&log_path).await {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(_) => output
-                .as_ref()
-                .map(|o| format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
-                .unwrap_or_default(),
+            Err(_) => latexmk_output.clone(),
         };
+        // latexmk reports bibliography and missing-tool problems on its own
+        // output, not in the TeX log; pass the useful lines on.
+        log.push_str(&latexmk_notes(&latexmk_output));
+        for ext in ["blg"] {
+            if let Ok(bytes) = tokio::fs::read(build_dir.join(format!("{stem}.{ext}"))).await {
+                if is_fresh(&build_dir.join(format!("{stem}.{ext}")), started_wall) {
+                    log.push_str(&bibliography_notes(&String::from_utf8_lossy(&bytes)));
+                }
+            }
+        }
         let Some(output) = output else {
             return Ok(CompileResult {
                 status: "timeout",
@@ -258,6 +277,73 @@ impl Compiler {
             engine: engine.into(),
         })
     }
+}
+
+/// Creates every project folder (except hidden ones) inside the build folder.
+fn mirror_folders(root: &Path, build_dir: &Path) {
+    fn walk(dir: &Path, rel: &Path, build_dir: &Path, depth: usize) {
+        if depth > 8 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if name_str.starts_with('.') || name_str == "node_modules" {
+                continue;
+            }
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                let rel = rel.join(&name);
+                let _ = std::fs::create_dir_all(build_dir.join(&rel));
+                walk(&entry.path(), &rel, build_dir, depth + 1);
+            }
+        }
+    }
+    walk(root, Path::new(""), build_dir, 0);
+}
+
+/// PATH for TeX tools. Arch installs biber in /usr/bin/vendor_perl, which
+/// only login shells add; without it every citation is undefined.
+pub fn tex_path() -> String {
+    let current = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
+    let mut parts: Vec<&str> = current.split(':').filter(|p| !p.is_empty()).collect();
+    for extra in ["/usr/bin/vendor_perl", "/usr/bin/site_perl", "/usr/bin/core_perl"] {
+        if !parts.contains(&extra) && Path::new(extra).is_dir() {
+            parts.push(extra);
+        }
+    }
+    parts.join(":")
+}
+
+/// Lines from latexmk's own output worth showing, rewritten as TeX-style
+/// errors the log parser understands.
+pub fn latexmk_notes(output: &str) -> String {
+    let mut notes = String::new();
+    for line in output.lines() {
+        let line = line.trim();
+        if line.contains("Could not find file") || line.contains("No such file or directory") && line.contains("biber") {
+            notes.push_str(&format!("\n! Overleafy: {line}\n"));
+        } else if (line.contains("biber") || line.contains("bibtex")) && (line.contains("not found") || line.contains("Command for")) {
+            notes.push_str("\n! Overleafy: the bibliography tool (biber or bibtex) could not run. Install it: sudo pacman -S biber texlive-bibtexextra\n");
+        }
+    }
+    notes
+}
+
+/// Errors from biber's or bibtex's .blg, e.g. a missing .bib file, which
+/// otherwise compiles "fine" with every citation undefined.
+pub fn bibliography_notes(blg: &str) -> String {
+    let mut notes = String::new();
+    for line in blg.lines() {
+        let line = line.trim();
+        // biber: "ERROR - Cannot find 'refs.bib'!"; bibtex: "I couldn't open database file refs.bib"
+        if let Some(rest) = line.split("ERROR - ").nth(1) {
+            notes.push_str(&format!("\n! Bibliography: {}\n", rest.trim()));
+        } else if line.starts_with("I couldn't open database file") || line.starts_with("I couldn't open file name") {
+            notes.push_str(&format!("\n! Bibliography: {line}\n"));
+        }
+    }
+    notes
 }
 
 pub fn stem_of(main_file: &str) -> String {
@@ -300,6 +386,28 @@ mod tests {
         assert_eq!(pick_engine("auto", "\\usepackage{luacode}"), "lualatex");
         assert_eq!(pick_engine("pdflatex", "\\usepackage{fontspec}"), "pdflatex");
         assert_eq!(pick_engine("auto", "\\begin{document}\\usepackage{fontspec}"), "pdflatex");
+    }
+
+    #[test]
+    fn mirrors_project_folders_into_the_build_folder() {
+        let dir = std::env::temp_dir().join(format!("overleafy-mirror-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("chapters/appendix")).unwrap();
+        std::fs::create_dir_all(dir.join(".git/objects")).unwrap();
+        let build = dir.join(".overleafy/build");
+        std::fs::create_dir_all(&build).unwrap();
+        mirror_folders(&dir, &build);
+        assert!(build.join("chapters/appendix").is_dir());
+        assert!(!build.join(".git").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reports_bibliography_errors() {
+        let blg = "INFO - This is Biber 2.19\nERROR - Cannot find 'gone.bib'!\n";
+        assert_eq!(bibliography_notes(blg), "\n! Bibliography: Cannot find 'gone.bib'!\n");
+        assert!(bibliography_notes("I couldn't open database file refs.bib\n").contains("refs.bib"));
+        assert_eq!(bibliography_notes("INFO - fine\n"), "");
     }
 
     #[test]
