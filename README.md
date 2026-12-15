@@ -23,7 +23,8 @@ list.
 
 | Option | Effect |
 |---|---|
-| `OVERLEAFY_TEX=full` | All of TeX Live (texlive-meta, about 4 GB) instead of the standard set |
+| `OVERLEAFY_TEX=standard` | A smaller TeX Live (about 1.5 GB) instead of all of it (texlive-meta, about 4 GB, the default) |
+| `OVERLEAFY_NETWORKMANAGER=1` | Use NetworkManager, so Wi-Fi can be joined from the palette (from the next boot) |
 | `OVERLEAFY_AUTOLOGIN=1` | Boot straight into Overleafy with no login prompt |
 | `OVERLEAFY_START=0` | Install, but don't start the login screen now |
 | `OVERLEAFY_REPO=<url>` | Fetch the source when piping the script from curl |
@@ -50,7 +51,29 @@ Every action is in the command palette (`Ctrl+K`), with its key.
 | `Ctrl+\` | Layout: split, editor only, PDF only |
 | `Ctrl+Alt+T` | Switch dark and light |
 | `Ctrl+O` | Open another project |
+| `Ctrl+E` / `Ctrl+Shift+E` | Export the PDF (to a USB drive, Documents…) / again to the same place |
+| `Ctrl+Shift+I` | Add files: images, `.bib`, whole folders, from anywhere including USB |
+| `F2` | Rename or move the file (references to it are updated) |
+| `Ctrl+Shift+Delete` | Delete the file (it stays in history) |
+| `Ctrl+Shift+Enter` | Stop a compile that is taking too long |
+| `Ctrl+F11` / `Ctrl+F12` | Brightness down / up (the brightness and volume keys work too) |
 | `Ctrl+Q` | Quit (log out of the session) |
+
+On the start screen: `Ctrl+N` new project, `Ctrl+I` import a folder or `.zip`,
+`Ctrl+L` clone from Git.
+
+From the palette: export the project as a `.zip`, choose the main file and
+the engine (pdfLaTeX, XeLaTeX, LuaLaTeX; picked automatically otherwise),
+allow shell escape for minted, Wi-Fi, volume, suspend, restart, shut down,
+set a Git remote and show this computer's SSH key (and save it to a USB
+drive, to add to GitHub from another machine).
+
+## Never losing work
+
+Edits are written to disk as you type. A version is recorded in Git when
+you press `Ctrl+S`, every ten minutes of editing, and before leaving a
+project, quitting, restarting, shutting down or the battery running out.
+Restoring an old version makes a new version, so it can be undone.
 
 Vim and Emacs keybindings are in the palette.
 
@@ -102,8 +125,14 @@ docker run --rm -v "$PWD/tests/arch/out:/out" overleafy-e2e
 
 ## Status
 
-The MVP loop works: editing with LaTeX completion and environment matching,
-instant compile, live PDF with SyncTeX both ways, inline errors with hints,
-tabs and the file switcher, Git history, the command palette and Vim and
-Emacs modes. Next: a cached preamble for faster compiles on long documents,
-project-wide search (`Ctrl+Shift+F`), snippets, outline and word count.
+Done: editing with LaTeX completion and environment matching, instant
+compile, live PDF with SyncTeX both ways, inline errors with hints placed
+on the line that caused them, tabs and the file switcher, Git history and
+remotes, the command palette, Vim and Emacs modes, and the P0 list: files in
+and out (USB, zip, Git), file management, multi-file projects with
+automatic main-file and engine detection, bibliographies, never losing
+work, and session controls.
+
+Next (P1): spell check (British English), find across files, outline and
+word count, templates, snippets, DOI/arXiv/ISBN lookup, and a cached
+preamble for faster compiles on long documents.
