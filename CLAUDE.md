@@ -92,16 +92,26 @@ so users can ship their own themes.
   diagnostic, history overlay with diff view, toast (errors only), modal
   (destructive actions only).
 
-## Open questions (ask Callum before deciding)
+## Decisions (from Callum, Dec 2026)
 
-- Login-screen session, or a full-screen app launched from an existing desktop?
-- Wi-Fi, volume, battery or clock anywhere in the session? (the design has no status bar)
+- **Session:** a login-screen session (cage), with the editor as the whole screen.
+- **Status in the session:** clock and battery as small muted text at the far
+  right of the existing top bar, with no new bar. Wi-Fi, brightness, suspend,
+  reboot and shutdown are palette commands.
+- **Network is an optional extra.** Git push/pull with in-app remote and SSH
+  key setup, and DOI/arXiv/ISBN to BibTeX lookup, are allowed. Every other
+  feature must work with no network (e.g. on a flight), and nothing waits on
+  the network at compile time.
+- **Defaults:** light theme, full TeX Live (texlive-meta), British English
+  spell check, minted / -shell-escape off until enabled per project.
+- **Priorities:** P0 first (files in and out, file management, multi-file
+  projects, bibliographies, never losing work, session controls), then P1
+  (spell check, find and outline, templates, snippets, remote setup, minted).
+
+## Still open
+
 - One project at a time, or several open at once?
-- Dark or light as the default; do the colours feel right?
-- Vim mode on or off by default?
-- Default Git remote, or local-only until one is added?
-- Full texlive-meta (2 to 4 GB) OK, or aim smaller?
-- Should running code in documents move into the MVP?
+- Vim mode on or off by default? (off for now)
 
 ## Working conventions
 
