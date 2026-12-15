@@ -6,3 +6,6 @@ packaging/src
 packaging/pkg
 .git
 .DS_Store
+.claude
+tests/ui/out
+tests/arch/out

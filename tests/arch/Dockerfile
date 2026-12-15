@@ -22,7 +22,9 @@ WORKDIR /home/student
 COPY --chown=student:student . /home/student/overleafy
 
 # The one command. No systemd in a container, so it does not start greetd.
-RUN OVERLEAFY_START=0 /home/student/overleafy/install.sh
+# --build-arg OVERLEAFY_TEX=standard skips 2.5 GB of TeX Live for a quicker run.
+ARG OVERLEAFY_TEX=
+RUN OVERLEAFY_START=0 OVERLEAFY_TEX=$OVERLEAFY_TEX /home/student/overleafy/install.sh
 
 # Only for the smoke test: a virtual X server, screenshots, D-Bus.
 RUN sudo pacman -S --noconfirm --needed xorg-server-xvfb imagemagick dbus
