@@ -5,6 +5,12 @@ export interface PaletteItem {
   detail?: string;
   /** Dimmed, e.g. a file that cannot be chosen here but shows context. */
   muted?: boolean;
+  /**
+   * Opens another palette when chosen, maybe after loading (e.g. a folder).
+   * The palette stays up meanwhile so keys typed in the gap go to the next
+   * one, not the editor.
+   */
+  navigates?: boolean;
   run(): unknown;
 }
 
@@ -38,6 +44,11 @@ const MAX_RESULTS = 60;
 export class Palette {
   private scrim: HTMLDivElement | null = null;
   private onClose: (() => void) | null = null;
+  private replaceItems: ((items: PaletteItem[]) => void) | null = null;
+  /** The input of a palette waiting for its next one (see navigates). */
+  private waiting: HTMLInputElement | null = null;
+  /** Backspaces and an Enter pressed while waiting, replayed in order. */
+  private queued = { backs: 0, enter: false };
 
   /**
    * @param anchor The element the palette centres over (the editor pane);
@@ -49,8 +60,20 @@ export class Palette {
     return this.scrim !== null;
   }
 
+  /**
+   * Replaces the items of the open palette, keeping what was typed: lets a
+   * palette open at once with what is known and fill in when a slower list
+   * arrives, so no keystroke goes to the editor meanwhile.
+   */
+  updateItems(items: PaletteItem[]): void {
+    this.replaceItems?.(items);
+  }
+
   close(): void {
     if (!this.scrim) return;
+    this.replaceItems = null;
+    this.waiting = null;
+    this.queued = { backs: 0, enter: false };
     this.scrim.remove();
     this.scrim = null;
     const done = this.onClose;
@@ -59,6 +82,13 @@ export class Palette {
   }
 
   open(options: PaletteOptions, onClose?: () => void): void {
+    // Text typed while the previous palette was loading this one.
+    const carried = this.waiting?.value || undefined;
+    const queued = this.waiting ? this.queued : { backs: 0, enter: false };
+    if (this.waiting) {
+      this.waiting = null;
+      this.onClose = null;
+    }
     this.close();
     this.onClose = onClose ?? null;
 
@@ -73,7 +103,7 @@ export class Palette {
     input.placeholder = options.placeholder;
     input.spellcheck = false;
     input.setAttribute("autocomplete", "off");
-    input.value = options.initialText ?? "";
+    input.value = carried ?? options.initialText ?? "";
     const list = document.createElement("ul");
     list.className = "palette-list";
     list.setAttribute("role", "listbox");
@@ -153,9 +183,24 @@ export class Palette {
       list.children[selected]?.scrollIntoView({ block: "nearest" });
     };
 
+    /** Keeps this palette up, empty, until the next opens or `next` ends. */
+    const waitFor = (next: () => unknown) => {
+      input.value = "";
+      input.placeholder = "Loading…";
+      list.replaceChildren();
+      this.waiting = input;
+      void Promise.resolve()
+        .then(next)
+        .catch(() => undefined)
+        .finally(() => {
+          if (this.waiting === input) this.close();
+        });
+    };
+
     const choose = () => {
       const item = shown[selected];
       const text = input.value.trim();
+      if (item?.navigates) return waitFor(() => item.run());
       this.close();
       if (item) void item.run();
       else if (options.onSubmitText) void options.onSubmitText(text);
@@ -166,14 +211,19 @@ export class Palette {
       render();
     });
     input.addEventListener("keydown", (event) => {
+      if (this.waiting === input && (event.key === "Enter" || (event.key === "Backspace" && input.value === ""))) {
+        event.preventDefault();
+        if (event.key === "Enter") this.queued.enter = true;
+        else this.queued.backs++;
+        return;
+      }
       if (event.key === "Escape") {
         event.preventDefault();
         this.close();
       } else if (event.key === "Backspace" && input.value === "" && options.onBack) {
         event.preventDefault();
         const back = options.onBack;
-        this.close();
-        void back();
+        waitFor(() => back());
       } else if (event.key === "Enter") {
         event.preventDefault();
         if (!options.items && !options.search) {
@@ -195,9 +245,21 @@ export class Palette {
       if (event.target === scrim) this.close();
     });
 
+    this.replaceItems = (items) => {
+      options.items = items;
+      render();
+    };
+
     render();
     input.focus();
     input.select();
+
+    // Replay what was pressed while this palette was loading.
+    if (queued.backs > 0 && options.onBack && !carried) {
+      const back = options.onBack;
+      waitFor(() => back());
+      this.queued = { backs: queued.backs - 1, enter: queued.enter };
+    } else if (queued.enter) choose();
   }
 }
 

@@ -55,10 +55,11 @@ export class Browser {
         items.push({
           label: place.label,
           detail: place.path ? `USB${place.size ? ` · ${place.size}` : ""}` : "USB · not open yet",
+          navigates: true,
           run: () => this.enterDrive(options, place),
         });
       } else {
-        items.push({ label: place.label, detail: tildify(place.path), run: () => this.enter(options, place.path) });
+        items.push({ label: place.label, detail: tildify(place.path), navigates: true, run: () => this.enter(options, place.path) });
       }
     }
     for (const drive of this.places.filter((p) => p.kind === "drive" && p.path && p.device)) {
@@ -147,7 +148,7 @@ export class Browser {
     }
     for (const entry of entries) {
       if (entry.isDir) {
-        items.push({ label: `${entry.name}/`, run: () => this.enter(options, entry.path) });
+        items.push({ label: `${entry.name}/`, navigates: true, run: () => this.enter(options, entry.path) });
         continue;
       }
       const acceptable = !!options.pickFile && (!options.accept || options.accept.test(entry.name));

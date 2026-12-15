@@ -731,8 +731,11 @@ export class App {
       this.palette.close();
       return;
     }
-    await this.refreshFiles().catch(() => undefined);
+    // Open at once, so typing goes into the palette, then catch up with
+    // files created or deleted outside the app.
     this.palette.open({ placeholder: "Go to file", items: this.fileItems() }, () => this.editor.focus());
+    await this.refreshFiles().catch(() => undefined);
+    if (this.palette.isOpen) this.palette.updateItems(this.fileItems());
   }
 
   private promptNewFile(): void {
@@ -929,7 +932,9 @@ export class App {
 
   private async findInFiles(initial = ""): Promise<void> {
     if (!this.project) return;
-    const files = await this.searchableFiles();
+    // Open at once with the open files, so typing is never lost, then search
+    // everything once the rest is loaded.
+    let files = this.editor.openPaths().map((path) => ({ path, text: this.editor.text(path) ?? "" }));
     this.palette.open(
       {
         placeholder: "Find in all files · /regex/ · capitals match case",
@@ -948,6 +953,8 @@ export class App {
       },
       () => this.editor.focus(),
     );
+    files = await this.searchableFiles();
+    if (this.palette.isOpen) this.palette.updateItems([]);
   }
 
   private promptReplaceInFiles(): void {
