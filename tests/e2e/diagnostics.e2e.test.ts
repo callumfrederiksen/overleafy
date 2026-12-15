@@ -3,7 +3,7 @@
  * show inline, using the app's own parser. Skipped unless OVERLEAFY_E2E_OUT
  * is set, so a plain `npm test` does not need Docker.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseLog } from "../../src/latex/logparser";
@@ -27,19 +27,29 @@ describe.skipIf(!out)("e2e diagnostics", () => {
       const stem = path.basename(main, ".tex");
       const logPath = path.join(work, ".overleafy", "build", `${stem}.log`);
       const stdoutPath = path.join(work, ".overleafy", "build", "latexmk.stdout");
-      // Like the Rust core: the log as UTF-8, or latexmk's output if the
-      // log is missing or not valid UTF-8.
+      // Like the app: the parser can read the project's sources to place
+      // diagnostics TeX reports without a usable line.
+      const files = listFiles(work);
+      const source = (file: string) => {
+        try {
+          return readFileSync(path.join(work, file), "utf8");
+        } catch {
+          return undefined;
+        }
+      };
+      // Like the Rust core: the log as UTF-8 (lossy), or latexmk's output if
+      // the log is missing.
       let log = "";
       if (existsSync(logPath)) {
         try {
-          log = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(logPath));
+          log = new TextDecoder("utf-8").decode(readFileSync(logPath));
         } catch {
           log = "";
         }
       }
       const stdout = existsSync(stdoutPath) ? readFileSync(stdoutPath, "utf8") : "";
       // The Rust core falls back to latexmk's output when there is no log.
-      const diagnostics = parseLog(log || stdout, { mainFile: main });
+      const diagnostics = parseLog(log || stdout, { mainFile: main, source, files });
       all[label] = { expect: expectStatus, hasLog: Boolean(log), diagnostics };
       md.push(`## ${label} (expected: ${expectStatus})`, "");
       if (!log) md.push("_No TeX log; parsed latexmk output instead._", "");
@@ -54,3 +64,14 @@ describe.skipIf(!out)("e2e diagnostics", () => {
     expect(Object.keys(all).length).toBeGreaterThan(0);
   });
 });
+
+function listFiles(root: string, rel = ""): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(path.join(root, rel))) {
+    if (name.startsWith(".")) continue;
+    const child = rel ? `${rel}/${name}` : name;
+    if (statSync(path.join(root, child)).isDirectory()) out.push(...listFiles(root, child));
+    else out.push(child);
+  }
+  return out;
+}

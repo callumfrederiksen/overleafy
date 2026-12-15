@@ -17,6 +17,7 @@ export default defineConfig({
   },
   test: {
     environment: "happy-dom",
-    include: ["src/**/*.test.ts"],
+    // tests/e2e skips itself unless run-projects.sh has produced logs.
+    include: ["src/**/*.test.ts", "tests/e2e/**/*.e2e.test.ts"],
   },
 });
