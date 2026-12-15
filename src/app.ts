@@ -7,6 +7,8 @@ import { PdfViewer } from "./pdf/viewer";
 import { Browser, joinName, parentOf, safeFileName, setHome, tildify } from "./ui/browse";
 import { type Command, CommandRegistry } from "./ui/commands";
 import { clearError, confirmDestructive, showError } from "./ui/feedback";
+import { SpellChecker, WorkerEngine } from "./spell/checker";
+import { misspellings } from "./editor/spelling";
 import { HistoryOverlay } from "./ui/history";
 import { Palette, type PaletteItem } from "./ui/palette";
 import { renderStart } from "./ui/start";
@@ -24,6 +26,10 @@ interface Settings {
   exports?: Record<string, string>;
   /** Last folder files were imported from. */
   lastImportDir?: string;
+  /** Spelling dictionary, e.g. "en_GB" (the default); "" turns spelling off. */
+  spellLang?: string;
+  /** Words added to the dictionary, for every project. */
+  words?: string[];
 }
 
 const SETTINGS_KEY = "overleafy.settings";
@@ -139,6 +145,7 @@ export class App {
     this.registerCommands();
     void this.pollSystem();
     window.setInterval(() => void this.pollSystem(), STATUS_POLL_MS);
+    void this.startSpelling();
     void backend.listPlaces().then((places) => {
       const home = places.find((p) => p.kind === "home");
       if (home) setHome(home.path);
@@ -1322,6 +1329,108 @@ export class App {
     }
   }
 
+  // ---------- spelling ----------
+
+  private spell: SpellChecker | null = null;
+
+  private get spellLang(): string {
+    return this.settings.spellLang ?? "en_GB";
+  }
+
+  /** Loads the dictionary in a worker and turns underlining on. */
+  private async startSpelling(): Promise<void> {
+    this.editor.setSpelling(null);
+    this.spell = null;
+    const lang = this.spellLang;
+    if (!lang) return;
+    try {
+      const dictionary = await this.backend.dictionary(lang);
+      const engine = new WorkerEngine();
+      await engine.load(dictionary, this.settings.words ?? []);
+      if (this.spellLang !== lang) return; // changed while loading
+      this.spell = new SpellChecker(engine);
+      this.editor.setSpelling(this.spell);
+    } catch (e) {
+      showError(errorMessage(e));
+    }
+  }
+
+  /** Jumps to the next misspelt word after the cursor and offers fixes. */
+  private async nextMisspelling(): Promise<void> {
+    const path = this.editor.activePath;
+    const checker = this.spell;
+    if (!checker) {
+      showError(this.spellLang ? "The dictionary is still loading." : 'Spelling is off. Turn it on with Ctrl+K, "Spelling: on".');
+      return;
+    }
+    if (!path) return;
+    const text = this.editor.text(path) ?? "";
+    const wrong = await misspellings(text, checker);
+    if (!wrong.length) {
+      this.topbar.flash("No spelling mistakes");
+      return;
+    }
+    const cursor = this.editor.cursorOffset();
+    const word = wrong.find((w) => w.from > cursor) ?? wrong[0];
+    this.editor.selectRange(word.from, word.to);
+    const suggestions = await checker.suggest(word.word);
+    const replace = (with_: string) => () => this.editor.replaceRange(word.from, word.to, with_);
+    this.palette.open(
+      {
+        placeholder: "Choose a correction, or type one and press Enter",
+        heading: `"${word.word}" is not in the ${languageName(this.spellLang)} dictionary`,
+        items: [
+          ...suggestions.map((s) => ({ label: s, run: replace(s) })),
+          { label: `Add "${word.word}" to your dictionary`, run: () => void this.addWord(word.word) },
+          { label: "Skip to the next mistake", run: () => void this.nextMisspelling() },
+        ],
+        onSubmitText: (typed) => {
+          if (typed) replace(typed)();
+        },
+      },
+      () => this.editor.focus(),
+    );
+  }
+
+  private async addWord(word: string): Promise<void> {
+    const words = new Set(this.settings.words ?? []);
+    words.add(word);
+    this.settings.words = [...words].sort();
+    this.saveSettings();
+    await this.spell?.add(word);
+    this.topbar.flash(`Added "${word}"`);
+  }
+
+  private async chooseSpellLanguage(): Promise<void> {
+    let langs: string[] = [];
+    try {
+      langs = await this.backend.dictionaries();
+    } catch (e) {
+      showError(errorMessage(e));
+      return;
+    }
+    const pick = (lang: string) => () => {
+      this.settings.spellLang = lang;
+      this.saveSettings();
+      void this.startSpelling();
+      this.topbar.flash(lang ? `Spelling: ${languageName(lang)}` : "Spelling off");
+    };
+    this.palette.open(
+      {
+        placeholder: langs.length ? "Spelling language" : "No dictionaries installed: sudo pacman -S hunspell-en_gb",
+        items: [
+          ...langs.map((lang) => ({
+            label: languageName(lang),
+            detail: lang === this.spellLang ? "current" : lang,
+            run: pick(lang),
+          })),
+          { label: "Off", detail: this.spellLang ? "" : "current", run: pick("") },
+        ],
+      },
+      () => this.editor.focus(),
+    );
+  }
+
   private async power(action: PowerAction): Promise<void> {
     if (action !== "suspend") {
       const ok = await confirmDestructive(
@@ -1420,6 +1529,8 @@ export class App {
         },
       },
       { id: "layout.split", title: "Layout: code and PDF side by side", run: () => this.applyLayout("split") },
+      { id: "spell.next", title: "Spelling: next mistake", key: "F7", when: inProject, run: () => this.nextMisspelling() },
+      { id: "spell.language", title: "Spelling: language, or off…", run: () => this.chooseSpellLanguage() },
       {
         id: "theme.toggle",
         title: "Theme: switch dark and light",
@@ -1522,4 +1633,20 @@ export function lastWords(log: string): string {
     .filter((l) => l && !/^(Latexmk: (Sometimes|All targets|Nothing to do)|-{5,}|\(see the transcript|Here is how much|Transcript written)/.test(l));
   const tail = lines.slice(-3).join(" ").slice(-300);
   return tail ? `It said: ${tail}` : "There was no output.";
+}
+
+const LANGUAGES: Record<string, string> = {
+  en_GB: "British English",
+  en_US: "American English",
+  en_AU: "Australian English",
+  en_CA: "Canadian English",
+  de_DE: "German",
+  fr_FR: "French",
+  es_ES: "Spanish",
+  it_IT: "Italian",
+  nl_NL: "Dutch",
+};
+
+function languageName(lang: string): string {
+  return LANGUAGES[lang] ?? lang;
 }

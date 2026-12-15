@@ -17,6 +17,8 @@ import {
 import type { Diagnostic } from "../latex/logparser";
 import { diagnosticPositions, diagnosticsExtension, setDiagnostics } from "./diagnostics";
 import { latexSupport, type ProjectIndex } from "./latex";
+import { spelling } from "./spelling";
+import type { SpellChecker } from "../spell/checker";
 import { editorTheme, latexHighlight } from "./theme";
 
 export type KeymapMode = "default" | "vim" | "emacs";
@@ -42,6 +44,8 @@ export class Editor {
   private keymapMode = new Compartment();
   private mode: KeymapMode = "default";
   private modeExtension: Extension = [];
+  private spellCompartment = new Compartment();
+  private spellExtension: Extension = [];
 
   constructor(
     parent: HTMLElement,
@@ -59,6 +63,7 @@ export class Editor {
   private extensions(path: string): Extension {
     return [
       this.keymapMode.of(this.modeExtension),
+      TEX_LIKE.test(path) ? this.spellCompartment.of(this.spellExtension) : [],
       lineNumbers(),
       highlightActiveLineGutter(),
       highlightActiveLine(),
@@ -118,7 +123,7 @@ export class Editor {
     this.active = path;
     this.view.setState(state);
     // setState drops compartment changes made while the file was hidden.
-    this.view.dispatch({ effects: this.keymapMode.reconfigure(this.modeExtension) });
+    this.view.dispatch({ effects: [this.keymapMode.reconfigure(this.modeExtension), this.spellCompartment.reconfigure(this.spellExtension)] });
     this.view.focus();
   }
 
@@ -184,6 +189,31 @@ export class Editor {
     const positions = diagnosticPositions(state);
     const next = after ? positions.find((p) => p.from > state.doc.lineAt(head).to) : positions[0];
     return next ? state.doc.lineAt(next.from).number : null;
+  }
+
+  /** Turns spell checking on (with a checker) or off (null) in every .tex file. */
+  setSpelling(checker: SpellChecker | null): void {
+    this.spellExtension = checker ? spelling(checker) : [];
+    if (this.active && TEX_LIKE.test(this.active)) {
+      this.view.dispatch({ effects: this.spellCompartment.reconfigure(this.spellExtension) });
+    }
+  }
+
+  /** Selects a range in the active file and scrolls it into view. */
+  selectRange(from: number, to: number): void {
+    this.view.dispatch({ selection: EditorSelection.range(from, to), scrollIntoView: true });
+    this.view.focus();
+  }
+
+  /** Replaces a range in the active file. */
+  replaceRange(from: number, to: number, text: string): void {
+    this.view.dispatch({ changes: { from, to, insert: text }, selection: EditorSelection.cursor(from + text.length) });
+    this.view.focus();
+  }
+
+  /** The cursor offset in the active file. */
+  cursorOffset(): number {
+    return this.view.state.selection.main.head;
   }
 
   async setKeymapMode(mode: KeymapMode): Promise<void> {
