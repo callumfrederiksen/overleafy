@@ -20,6 +20,12 @@ export function showError(message: string): void {
   toastTimer = window.setTimeout(() => toastEl?.remove(), 6000);
 }
 
+/** Removes the error toast, e.g. once a retry has worked. */
+export function clearError(): void {
+  window.clearTimeout(toastTimer);
+  toastEl?.remove();
+}
+
 export function confirmDestructive(title: string, body: string, action: string): Promise<boolean> {
   return new Promise((resolve) => {
     const previous = document.activeElement as HTMLElement | null;

@@ -6,7 +6,7 @@ import { updateReferences } from "./latex/references";
 import { PdfViewer } from "./pdf/viewer";
 import { Browser, joinName, parentOf, safeFileName, setHome, tildify } from "./ui/browse";
 import { type Command, CommandRegistry } from "./ui/commands";
-import { confirmDestructive, showError } from "./ui/feedback";
+import { clearError, confirmDestructive, showError } from "./ui/feedback";
 import { HistoryOverlay } from "./ui/history";
 import { Palette, type PaletteItem } from "./ui/palette";
 import { renderStart } from "./ui/start";
@@ -656,6 +656,7 @@ export class App {
       await this.save();
       this.topbar.flash("Pushing…", 60_000);
       await this.backend.gitPush();
+      clearError();
       this.topbar.flash("Pushed");
     } catch (e) {
       this.topbar.flash("", 1);
@@ -669,6 +670,7 @@ export class App {
       await this.save();
       this.topbar.flash("Pulling…", 60_000);
       await this.backend.gitPull();
+      clearError();
       this.topbar.flash("Up to date");
       await this.reloadFromDisk();
       await this.history.refresh();
@@ -1270,6 +1272,7 @@ export class App {
     this.topbar.flash(`Connecting to ${ssid}…`, 45_000);
     try {
       await this.backend.wifiConnect(ssid, password);
+      clearError();
       this.topbar.flash(`Connected to ${ssid}`);
       void this.pollSystem();
     } catch (e) {
