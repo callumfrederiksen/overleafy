@@ -414,6 +414,10 @@ async function listPlaces() {
   add("desktop", "Desktop", path.join(home, "Desktop"));
   add("projects", "Overleafy projects", PROJECTS_DIR);
   add("home", "Home", home);
+  if (FAKE && process.env.OVERLEAFY_FAKE_DRIVE) {
+    const drive = process.env.OVERLEAFY_FAKE_DRIVE;
+    places.push({ kind: "drive", label: path.basename(drive), path: drive, device: "/dev/fake1", size: "29.3G" });
+  }
   // Mounted drives, for trying the UI on a Mac or Linux dev machine.
   for (const base of ["/Volumes", path.join("/run/media", os.userInfo().username), "/media"]) {
     for (const entry of await fs.readdir(base, { withFileTypes: true }).catch(() => [])) {
@@ -429,6 +433,7 @@ async function mountDrive() {
 }
 
 async function ejectDrive({ device }) {
+  if (FAKE && device === "/dev/fake1") return null;
   if (process.platform === "darwin") {
     const name = String(device).replace("/dev/dev-", "");
     const result = await run("diskutil", ["eject", path.join("/Volumes", name)]);
@@ -550,6 +555,53 @@ function cancelCompile() {
   }
 }
 
+async function mirrorFolders(root, buildDir, rel = "", depth = 0) {
+  if (depth > 8) return;
+  for (const entry of await fs.readdir(path.join(root, rel), { withFileTypes: true }).catch(() => [])) {
+    if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    const sub = path.join(rel, entry.name);
+    await fs.mkdir(path.join(buildDir, sub), { recursive: true });
+    await mirrorFolders(root, buildDir, sub, depth + 1);
+  }
+}
+
+/** Arch installs biber in /usr/bin/vendor_perl, which only login shells add. */
+function texPath() {
+  const parts = (process.env.PATH ?? "/usr/bin:/bin").split(":").filter(Boolean);
+  for (const extra of ["/usr/bin/vendor_perl", "/usr/bin/site_perl", "/usr/bin/core_perl"]) {
+    if (!parts.includes(extra) && existsSync(extra)) parts.push(extra);
+  }
+  return parts.join(":");
+}
+
+/** Same rules as latexmk_notes in src-tauri/src/compile.rs. */
+function latexmkNotes(output) {
+  let notes = "";
+  for (const raw of output.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.includes("Could not find file") || (line.includes("No such file or directory") && line.includes("biber"))) {
+      notes += `\n! Overleafy: ${line}\n`;
+    } else if ((line.includes("biber") || line.includes("bibtex")) && (line.includes("not found") || line.includes("Command for"))) {
+      notes += "\n! Overleafy: the bibliography tool (biber or bibtex) could not run. Install it: sudo pacman -S biber texlive-bibtexextra\n";
+    }
+  }
+  return notes;
+}
+
+/** Same rules as bibliography_notes in src-tauri/src/compile.rs. */
+function bibliographyNotes(blg) {
+  let notes = "";
+  for (const raw of blg.split(/\r?\n/)) {
+    const line = raw.trim();
+    const error = line.split("ERROR - ")[1];
+    if (error !== undefined) notes += `\n! Bibliography: ${error.trim()}\n`;
+    else if (line.startsWith("I couldn't open database file") || line.startsWith("I couldn't open file name")) {
+      notes += `\n! Bibliography: ${line}\n`;
+    }
+  }
+  return notes;
+}
+
 /** Same rules as pick_engine in src-tauri/src/compile.rs. */
 function pickEngine(setting, text) {
   if (setting !== "auto") return setting;
@@ -593,6 +645,11 @@ async function compile({ mainFile }) {
   await fs.mkdir(viewDir, { recursive: true });
 
   const started = Date.now();
+  // TeX writes each \include's .aux beside it under -outdir.
+  await mirrorFolders(root, buildDir);
+  // A log from an earlier run must never be read as this run's.
+  await fs.rm(path.join(buildDir, `${stem(main)}.log`), { force: true });
+
   const engine = pickEngine(state.settings.engine, await readLossy(path.join(root, main)).catch(() => ""));
   const hasRc = existsSync(path.join(root, "latexmkrc")) || existsSync(path.join(root, ".latexmkrc"));
   const args = [];
@@ -610,7 +667,7 @@ async function compile({ mainFile }) {
       child = spawn("latexmk", args, {
         cwd: root,
         detached: true,
-        env: { ...process.env, max_print_line: "10000", error_line: "254", half_error_line: "238" },
+        env: { ...process.env, PATH: texPath(), max_print_line: "10000", error_line: "254", half_error_line: "238" },
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (error) {
@@ -658,8 +715,13 @@ async function compile({ mainFile }) {
     .readFile(path.join(buildDir, `${name}.log`))
     .then((b) => new TextDecoder().decode(b))
     .catch(() => exit.output ?? "");
+  let fullLog = log + latexmkNotes(exit.output ?? "");
+  const blg = path.join(buildDir, `${name}.blg`);
+  if (existsSync(blg) && (await fs.stat(blg)).mtimeMs >= started - 1000) {
+    fullLog += bibliographyNotes(await fs.readFile(blg, "utf8").catch(() => ""));
+  }
   if (job.timedOut) {
-    return { status: "timeout", log, durationMs, hasPdf: existsSync(path.join(viewDir, `${name}.pdf`)), engine };
+    return { status: "timeout", log: fullLog, durationMs, hasPdf: existsSync(path.join(viewDir, `${name}.pdf`)), engine };
   }
   const pdf = path.join(buildDir, `${name}.pdf`);
   const fresh = existsSync(pdf) && (await fs.stat(pdf)).mtimeMs >= started - 1000;
@@ -672,7 +734,7 @@ async function compile({ mainFile }) {
   }
   return {
     status: exit.code === 0 ? "ok" : "error",
-    log,
+    log: fullLog,
     durationMs,
     hasPdf: existsSync(path.join(viewDir, `${name}.pdf`)),
     engine,
@@ -807,7 +869,7 @@ async function gitPull() {
 // OVERLEAFY_FAKE_SYSTEM=1 asks for stand-in values to try the UI with.
 
 const FAKE = process.env.OVERLEAFY_FAKE_SYSTEM === "1";
-const fake = { brightness: 60, volume: 40, muted: false, wifi: "Home" };
+const fake = { brightness: 60, volume: 40, muted: false, wifi: "Home", known: new Set(["Home"]) };
 
 async function systemStatus() {
   return {
@@ -828,7 +890,10 @@ async function wifiScan() {
 
 async function wifiConnect({ ssid, password }) {
   if (!FAKE) throw new HttpError(501, "Wi-Fi needs NetworkManager");
-  if (ssid !== "Cafe Free" && password === "wrong") throw new HttpError(400, `Wrong password for ${ssid}`);
+  const secure = ssid !== "Cafe Free";
+  if (secure && !password && !fake.known.has(ssid)) throw new HttpError(400, `Secrets were required for ${ssid}`);
+  if (secure && password === "wrong") throw new HttpError(400, `Wrong password for ${ssid}`);
+  fake.known.add(ssid);
   fake.wifi = ssid;
   return null;
 }
