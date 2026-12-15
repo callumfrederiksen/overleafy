@@ -1,7 +1,8 @@
 #!/bin/sh
-# Runs synctex from the overleafy-tex Docker image (Arch + TeX Live), so the UI
+# Runs synctex from an Arch + TeX Live Docker image (OVERLEAFY_TEX_IMAGE), so the UI
 # tests compile for real on a machine without TeX. The container is labelled
 # for cleanup, since killing this script does not stop it.
 exec docker run --rm -i --platform linux/amd64 --label overleafy-ui-test \
   -e max_print_line -e error_line -e half_error_line \
-  -v "$PWD:$PWD" -w "$PWD" overleafy-tex timeout 120 synctex "$@"
+  -e PATH=/usr/bin/vendor_perl:/usr/local/bin:/usr/bin:/bin \
+  -v "$PWD:$PWD" -w "$PWD" "${OVERLEAFY_TEX_IMAGE:-overleafy-tex}" timeout 120 synctex "$@"

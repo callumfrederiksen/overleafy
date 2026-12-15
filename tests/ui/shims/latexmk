@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs latexmk from the overleafy-tex Docker image (Arch + TeX Live), so the UI
+# Runs latexmk from an Arch + TeX Live Docker image (OVERLEAFY_TEX_IMAGE), so the UI
 # tests compile for real on a machine without TeX.
 #
 # The app stops a compile by killing its process group, which on Arch stops
@@ -13,4 +13,5 @@ perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c \
   "while kill -0 $$ 2>/dev/null; do sleep 0.2; done; docker kill $name >/dev/null 2>&1" </dev/null >/dev/null 2>&1 &
 exec docker run --rm -i --platform linux/amd64 --name "$name" --label overleafy-ui-test --label overleafy-dir="$PWD" \
   -e max_print_line -e error_line -e half_error_line -e TEXFORMATS \
-  -v "$PWD:$PWD" -w "$PWD" overleafy-tex timeout 120 latexmk "$@"
+  -e PATH=/usr/bin/vendor_perl:/usr/local/bin:/usr/bin:/bin \
+  -v "$PWD:$PWD" -w "$PWD" "${OVERLEAFY_TEX_IMAGE:-overleafy-tex}" timeout 120 latexmk "$@"
