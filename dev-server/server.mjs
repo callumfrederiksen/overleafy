@@ -31,6 +31,7 @@ const VIEW_DIR = ".overleafy/view";
 const state = {
   root: null,
   mainFile: "main.tex",
+  settings: { mainFile: "main.tex", engine: "auto", shellEscape: false },
   /** The running compile, so a new one can cancel it. */
   compile: null,
 };
@@ -126,13 +127,71 @@ async function listFiles() {
   return (await walk(requireRoot())).sort((a, b) => a.localeCompare(b));
 }
 
-async function detectMainFile(root, files) {
-  if (files.includes("main.tex")) return "main.tex";
-  for (const file of files.filter((f) => f.endsWith(".tex"))) {
-    const text = await fs.readFile(path.join(root, file), "utf8");
-    if (/^\s*\\documentclass/m.test(text)) return file;
+function magicRoot(text) {
+  for (const line of text.split(/\r?\n/).slice(0, 20)) {
+    const m = /^\s*%\s*!TeX\s+root\s*=\s*(.+?)\s*$/i.exec(line);
+    if (m) return m[1];
   }
-  return files.find((f) => f.endsWith(".tex")) ?? "main.tex";
+  return null;
+}
+
+async function readLossy(file) {
+  return (await fs.readFile(file)).toString("latin1");
+}
+
+/** Same rules as detect_main_file in src-tauri/src/project.rs. */
+async function detectMainFile(root, files) {
+  const tex = files.filter((f) => f.endsWith(".tex"));
+  let best = null;
+  const pointed = [];
+  for (const file of tex) {
+    const text = await readLossy(path.join(root, file)).catch(() => null);
+    if (text === null) continue;
+    const target = magicRoot(text);
+    if (target) pointed.push(path.posix.normalize(path.posix.join(path.posix.dirname(file), target)));
+    const code = text.split(/\r?\n/).map((l) => l.split("%")[0]);
+    if (!code.some((l) => l.includes("\\documentclass"))) continue;
+    let score = 0;
+    if (code.some((l) => l.includes("\\begin{document}"))) score += 8;
+    if (!file.includes("/")) score += 4;
+    const stem = path.posix.basename(file, ".tex");
+    if (["main", "thesis", "paper", "report", "article", "manuscript", "dissertation", "document"].includes(stem)) score += 3;
+    if (!best || score > best.score) best = { score, file };
+  }
+  const target = pointed.find((p) => files.includes(p));
+  if (target) return target;
+  return best?.file ?? tex[0] ?? "main.tex";
+}
+
+const ENGINES = ["auto", "pdflatex", "xelatex", "lualatex"];
+
+async function loadSettings(root, files) {
+  let saved = {};
+  try {
+    saved = JSON.parse(await fs.readFile(path.join(root, ".overleafy", "project.json"), "utf8"));
+  } catch {
+    // None yet.
+  }
+  const settings = { mainFile: "", engine: "auto", shellEscape: false, ...saved };
+  if (!files.includes(settings.mainFile)) settings.mainFile = await detectMainFile(root, files);
+  if (!ENGINES.includes(settings.engine)) settings.engine = "auto";
+  return settings;
+}
+
+async function saveSettings(root, settings) {
+  await fs.mkdir(path.join(root, ".overleafy"), { recursive: true });
+  await fs.writeFile(path.join(root, ".overleafy", "project.json"), JSON.stringify(settings, null, 2));
+}
+
+async function setProjectSettings({ settings }) {
+  const root = requireRoot();
+  resolveInProject(settings.mainFile);
+  if (!ENGINES.includes(settings.engine)) throw new HttpError(400, `Unknown engine ${settings.engine}`);
+  const clean = { mainFile: settings.mainFile, engine: settings.engine, shellEscape: Boolean(settings.shellEscape) };
+  await saveSettings(root, clean);
+  state.settings = clean;
+  state.mainFile = clean.mainFile;
+  return clean;
 }
 
 /** Every project is a Git repo whose build output is ignored. */
@@ -161,18 +220,102 @@ async function checkIdentity(root) {
     name.stdout.trim() && email.stdout.trim() ? [] : ["-c", "user.name=Overleafy", "-c", "user.email=overleafy@localhost"];
 }
 
+function expandTilde(p) {
+  return path.resolve(String(p).replace(/^~(?=$|\/)/, os.homedir()));
+}
+
 async function openProject({ root }) {
-  const abs = path.resolve(String(root).replace(/^~(?=$|\/)/, os.homedir()));
+  const abs = expandTilde(root);
   const stat = await fs.stat(abs).catch(() => null);
   if (!stat?.isDirectory()) throw new HttpError(404, `Not a folder: ${abs}`);
+  if (abs === "/" || abs === os.homedir()) throw new HttpError(400, "Choose a project folder, not your whole home folder");
   await checkIdentity(abs);
   await ensureRepo(abs);
+  cancelCompile();
   state.root = abs;
   const files = await listFiles();
-  state.mainFile = await detectMainFile(abs, files);
+  state.settings = await loadSettings(abs, files);
+  state.mainFile = state.settings.mainFile;
   const name = path.basename(abs);
   await remember(abs, name);
-  return { root: abs, name, mainFile: state.mainFile, files };
+  return { root: abs, name, mainFile: state.mainFile, files, settings: state.settings };
+}
+
+function uniquePath(dir, name) {
+  let candidate = path.join(dir, name);
+  if (!existsSync(candidate)) return candidate;
+  const dot = name.lastIndexOf(".");
+  const [stemPart, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  for (let n = 2; ; n++) {
+    candidate = path.join(dir, `${stemPart} (${n})${ext}`);
+    if (!existsSync(candidate)) return candidate;
+  }
+}
+
+function projectNameFor(source) {
+  let last = String(source).replace(/\/+$/, "").split(/[/:]/).pop() ?? "project";
+  last = last.replace(/\.(tar\.gz|tar\.xz|tar\.bz2|tar\.zst|tgz|tar|zip|git)$/i, "");
+  const clean = last.replace(/[^\p{L}\p{N} _.-]/gu, "-").replace(/^[.\- ]+|[.\- ]+$/g, "");
+  return clean || "project";
+}
+
+const ARCHIVE = /\.(zip|tar|tar\.gz|tgz|tar\.xz|tar\.bz2|tar\.zst)$/i;
+
+async function extractArchive(archive, dest) {
+  await fs.mkdir(dest, { recursive: true });
+  const result = await run(process.platform === "darwin" ? "tar" : "bsdtar", ["-xf", archive, "-C", dest]);
+  if (result.code !== 0) throw new HttpError(400, `Could not unpack ${archive}: ${result.stderr.trim()}`);
+  await fs.rm(path.join(dest, "__MACOSX"), { recursive: true, force: true });
+  const entries = (await fs.readdir(dest, { withFileTypes: true })).filter((e) => e.name !== ".DS_Store");
+  if (entries.length === 1 && entries[0].isDirectory()) {
+    const lifted = `${dest}.overleafy-lift`;
+    await fs.rename(path.join(dest, entries[0].name), lifted);
+    await fs.rm(dest, { recursive: true, force: true });
+    await fs.rename(lifted, dest);
+  }
+}
+
+async function importProject({ source }) {
+  const abs = expandTilde(source);
+  const stat = await fs.stat(abs).catch(() => null);
+  if (!stat) throw new HttpError(404, `${abs} does not exist`);
+  await fs.mkdir(PROJECTS_DIR, { recursive: true });
+  const dest = uniquePath(PROJECTS_DIR, projectNameFor(abs));
+  if (stat.isDirectory()) {
+    if (abs.startsWith(path.resolve(PROJECTS_DIR) + path.sep)) return openProject({ root: abs });
+    await fs.cp(abs, dest, { recursive: true, dereference: true });
+    await fs.rm(path.join(dest, ".overleafy"), { recursive: true, force: true });
+  } else if (ARCHIVE.test(abs)) {
+    try {
+      await extractArchive(abs, dest);
+    } catch (error) {
+      await fs.rm(dest, { recursive: true, force: true });
+      throw error;
+    }
+  } else throw new HttpError(400, "Choose a project folder or a .zip");
+  return openProject({ root: dest });
+}
+
+function validCloneUrl(url) {
+  const u = String(url).trim();
+  const scp = u.includes("@") && u.includes(":") && !u.includes("://") && !u.startsWith("-");
+  return (/^(https?|ssh|git):\/\//.test(u) || scp) && !/\s/.test(u);
+}
+
+async function cloneProject({ url }) {
+  if (!validCloneUrl(url)) throw new HttpError(400, "Use an https:// or git@ address, e.g. https://github.com/you/thesis.git");
+  await fs.mkdir(PROJECTS_DIR, { recursive: true });
+  const dest = uniquePath(PROJECTS_DIR, projectNameFor(url));
+  const result = await run(
+    "git",
+    ["-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never", "clone", "--", String(url).trim(), dest],
+    { env: { GIT_TERMINAL_PROMPT: "0" } },
+  );
+  if (result.code !== 0) {
+    await fs.rm(dest, { recursive: true, force: true });
+    throw new HttpError(400, result.stderr.trim());
+  }
+  return openProject({ root: dest });
 }
 
 async function createProject({ name }) {
@@ -188,8 +331,195 @@ async function createProject({ name }) {
 
 // ---------- files ----------
 
+/** Same rules as src-tauri/src/text.rs. */
 async function readFile({ path: rel }) {
-  return fs.readFile(resolveInProject(rel), "utf8");
+  let bytes = await fs.readFile(resolveInProject(rel));
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) bytes = bytes.subarray(3);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    if (bytes.subarray(0, 8192).includes(0)) throw new HttpError(415, `BINARY:${rel} is not a text file.`);
+    throw new HttpError(
+      415,
+      `NOT_UTF8:${rel} is not UTF-8 (it looks like Latin-1 or Windows-1252). Convert it to UTF-8 to edit it?`,
+    );
+  }
+}
+
+async function convertToUtf8({ path: rel }) {
+  const abs = resolveInProject(rel);
+  let text = new TextDecoder("windows-1252").decode(await fs.readFile(abs));
+  for (const old of ["[latin1]{inputenc}", "[latin9]{inputenc}", "[ansinew]{inputenc}", "[cp1252]{inputenc}"]) {
+    text = text.replaceAll(old, "[utf8]{inputenc}");
+  }
+  await fs.writeFile(abs, text);
+  return null;
+}
+
+async function removeEmptyParents(abs) {
+  const root = requireRoot();
+  let dir = path.dirname(abs);
+  while (dir !== root && dir.startsWith(root)) {
+    try {
+      await fs.rmdir(dir);
+    } catch {
+      break;
+    }
+    dir = path.dirname(dir);
+  }
+}
+
+async function renamePath({ from, to }) {
+  const [src, dest] = [resolveInProject(from), resolveInProject(to)];
+  if (!existsSync(src)) throw new HttpError(404, `${from} does not exist`);
+  const same = existsSync(dest) && (await fs.realpath(src)) === (await fs.realpath(dest));
+  if (existsSync(dest) && !same) throw new HttpError(409, `${to} already exists`);
+  if (dest.startsWith(src + path.sep)) throw new HttpError(400, "Cannot move a folder into itself");
+  await fs.mkdir(path.dirname(dest), { recursive: true });
+  await fs.rename(src, dest);
+  await removeEmptyParents(src);
+  if (state.settings.mainFile === from) {
+    state.settings.mainFile = state.mainFile = to;
+    await saveSettings(requireRoot(), state.settings);
+  }
+  return null;
+}
+
+async function deletePath({ path: rel }) {
+  const abs = resolveInProject(rel);
+  if (abs === requireRoot()) throw new HttpError(400, "Cannot delete the project itself");
+  await fs.rm(abs, { recursive: true });
+  await removeEmptyParents(abs);
+  return null;
+}
+
+async function copyPath({ from, to }) {
+  const [src, dest] = [resolveInProject(from), resolveInProject(to)];
+  if (existsSync(dest)) throw new HttpError(409, `${to} already exists`);
+  await fs.mkdir(path.dirname(dest), { recursive: true });
+  await fs.cp(src, dest, { recursive: true });
+  return null;
+}
+
+// ---------- outside the project ----------
+
+async function listPlaces() {
+  const home = os.homedir();
+  const places = [];
+  const add = (kind, label, p) => {
+    if (existsSync(p) && !places.some((x) => x.path === p)) places.push({ kind, label, path: p });
+  };
+  add("documents", "Documents", path.join(home, "Documents"));
+  add("downloads", "Downloads", path.join(home, "Downloads"));
+  add("desktop", "Desktop", path.join(home, "Desktop"));
+  add("projects", "Overleafy projects", PROJECTS_DIR);
+  add("home", "Home", home);
+  // Mounted drives, for trying the UI on a Mac or Linux dev machine.
+  for (const base of ["/Volumes", path.join("/run/media", os.userInfo().username), "/media"]) {
+    for (const entry of await fs.readdir(base, { withFileTypes: true }).catch(() => [])) {
+      if (entry.name === "Macintosh HD" || entry.name.startsWith(".")) continue;
+      places.push({ kind: "drive", label: entry.name, path: path.join(base, entry.name), device: `/dev/dev-${entry.name}` });
+    }
+  }
+  return places;
+}
+
+async function mountDrive() {
+  throw new HttpError(501, "The dev backend cannot mount drives");
+}
+
+async function ejectDrive({ device }) {
+  if (process.platform === "darwin") {
+    const name = String(device).replace("/dev/dev-", "");
+    const result = await run("diskutil", ["eject", path.join("/Volumes", name)]);
+    if (result.code !== 0) throw new HttpError(500, result.stderr.trim());
+    return null;
+  }
+  throw new HttpError(501, "The dev backend cannot eject drives");
+}
+
+async function listDir({ path: dir }) {
+  const abs = expandTilde(dir);
+  let entries;
+  try {
+    entries = await fs.readdir(abs, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === "ENOENT") throw new HttpError(404, `${abs} does not exist`);
+    if (error.code === "EACCES" || error.code === "EPERM") throw new HttpError(403, `Not allowed to open ${abs}`);
+    throw error;
+  }
+  const out = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) continue;
+    const full = path.join(abs, entry.name);
+    const stat = await fs.stat(full).catch(() => null);
+    if (!stat) continue;
+    out.push({ name: entry.name, path: full, isDir: stat.isDirectory(), size: stat.size, modified: stat.mtimeMs });
+  }
+  out.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  return out;
+}
+
+async function importFiles({ sources, destDir }) {
+  const root = requireRoot();
+  const dest = destDir ? resolveInProject(destDir) : root;
+  await fs.mkdir(dest, { recursive: true });
+  const added = [];
+  for (const source of sources) {
+    const abs = expandTilde(source);
+    if (!existsSync(abs)) throw new HttpError(404, `${abs} does not exist`);
+    if ((await fs.realpath(abs)).startsWith((await fs.realpath(root)) + path.sep)) {
+      throw new HttpError(400, `${path.basename(abs)} is already in this project`);
+    }
+    const target = uniquePath(dest, path.basename(abs));
+    await fs.cp(abs, target, { recursive: true, dereference: true });
+    const rel = path.relative(root, target).split(path.sep).join("/");
+    if ((await fs.stat(target)).isDirectory()) added.push(...(await walk(target)).map((f) => `${rel}/${f}`));
+    else added.push(rel);
+  }
+  return added;
+}
+
+async function writeOut(dest, overwrite, write) {
+  const abs = expandTilde(dest);
+  const parent = path.dirname(abs);
+  if (!existsSync(parent)) throw new HttpError(404, `${parent} does not exist`);
+  if (existsSync(abs) && (await fs.stat(abs)).isDirectory()) throw new HttpError(400, `${abs} is a folder`);
+  if (existsSync(abs) && !overwrite) throw new HttpError(409, `EXISTS:${abs}`);
+  const tmp = path.join(parent, `.${path.basename(abs)}.overleafy-tmp`);
+  try {
+    await write(tmp);
+    const handle = await fs.open(tmp, "r");
+    await handle.sync();
+    await handle.close();
+    await fs.rename(tmp, abs);
+  } catch (error) {
+    await fs.rm(tmp, { force: true });
+    if (error.code === "EACCES") throw new HttpError(403, `Not allowed to write to ${parent}`);
+    if (error.code === "ENOSPC") throw new HttpError(507, `${parent} is full`);
+    if (error.code === "EROFS") throw new HttpError(403, `${parent} is read-only`);
+    throw error;
+  }
+  return abs;
+}
+
+async function exportPdf({ dest, overwrite }) {
+  const pdf = viewPdfPath();
+  if (!existsSync(pdf)) throw new HttpError(404, "There is no PDF yet. Fix any errors and compile first.");
+  return writeOut(dest, overwrite, (tmp) => fs.copyFile(pdf, tmp));
+}
+
+async function exportZip({ dest, overwrite }) {
+  const root = requireRoot();
+  const files = await listFiles();
+  return writeOut(dest, overwrite, async (tmp) => {
+    const named = `${tmp}.zip`;
+    const result = await run(process.platform === "darwin" ? "tar" : "bsdtar", ["-a", "-cf", named, "-C", root, "-T", "-"], {
+      input: files.join("\n"),
+    });
+    if (result.code !== 0) throw new HttpError(500, result.stderr.trim());
+    await fs.rename(named, tmp);
+  });
 }
 
 async function writeFile({ path: rel, content }) {
@@ -220,10 +550,41 @@ function cancelCompile() {
   }
 }
 
+/** Same rules as pick_engine in src-tauri/src/compile.rs. */
+function pickEngine(setting, text) {
+  if (setting !== "auto") return setting;
+  for (const line of text.split(/\r?\n/).slice(0, 20)) {
+    const m = /^\s*%\s*!tex\s+(?:ts-)?program\s*=\s*(.+)$/i.exec(line);
+    if (m) {
+      const value = m[1].toLowerCase();
+      if (value.includes("xe")) return "xelatex";
+      if (value.includes("lua")) return "lualatex";
+      if (value.includes("pdf")) return "pdflatex";
+    }
+  }
+  const preamble = text.split("\\begin{document}")[0].split(/\r?\n/).map((l) => l.split("%")[0]).join("\n");
+  const packages = [];
+  for (const m of preamble.matchAll(/\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g)) {
+    packages.push(...m[1].split(",").map((p) => p.trim()));
+  }
+  if (["luacode", "luatexbase", "luaotfload", "lua-visual-debug"].some((p) => packages.includes(p))) return "lualatex";
+  if (["fontspec", "unicode-math", "polyglossia", "xeCJK"].some((p) => packages.includes(p))) return "xelatex";
+  return "pdflatex";
+}
+
+const COMPILE_TIMEOUT_MS = Number(process.env.OVERLEAFY_COMPILE_TIMEOUT ?? 120) * 1000;
+
 async function compile({ mainFile }) {
   const root = requireRoot();
   const main = mainFile || state.mainFile;
   resolveInProject(main);
+  if (main !== state.settings.mainFile) {
+    state.settings.mainFile = state.mainFile = main;
+    await saveSettings(root, state.settings);
+  }
+  if (!existsSync(path.join(root, main))) {
+    throw new HttpError(404, `The main file ${main} is missing. Choose another with Ctrl+K, then "main file".`);
+  }
   cancelCompile();
 
   const buildDir = path.join(root, BUILD_DIR);
@@ -232,9 +593,17 @@ async function compile({ mainFile }) {
   await fs.mkdir(viewDir, { recursive: true });
 
   const started = Date.now();
-  const args = ["-pdf", "-synctex=1", "-interaction=nonstopmode", "-file-line-error", `-outdir=${BUILD_DIR}`, main];
+  const engine = pickEngine(state.settings.engine, await readLossy(path.join(root, main)).catch(() => ""));
+  const hasRc = existsSync(path.join(root, "latexmkrc")) || existsSync(path.join(root, ".latexmkrc"));
+  const args = [];
+  if (!(hasRc && state.settings.engine === "auto")) {
+    args.push(engine === "xelatex" ? "-xelatex" : engine === "lualatex" ? "-lualatex" : "-pdf");
+  }
+  args.push("-synctex=1", "-interaction=nonstopmode", "-file-line-error");
+  if (state.settings.shellEscape) args.push("-shell-escape");
+  args.push(`-outdir=${BUILD_DIR}`, main);
 
-  const job = { cancelled: false, child: null };
+  const job = { cancelled: false, timedOut: false, child: null };
   const exit = await new Promise((resolve) => {
     let child;
     try {
@@ -253,24 +622,45 @@ async function compile({ mainFile }) {
     let output = "";
     child.stdout.on("data", (d) => (output += d));
     child.stderr.on("data", (d) => (output += d));
-    child.on("error", (error) => resolve({ code: -1, error, output }));
-    child.on("close", (code) => resolve({ code, output }));
+    const timer = setTimeout(() => {
+      job.timedOut = true;
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }, COMPILE_TIMEOUT_MS);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      resolve({ code: -1, error, output });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code, output });
+    });
   });
   if (state.compile === job) state.compile = null;
 
   const durationMs = Date.now() - started;
-  if (job.cancelled) return { status: "cancelled", log: "", durationMs, hasPdf: false };
+  if (job.cancelled) return { status: "cancelled", log: "", durationMs, hasPdf: false, engine };
   if (exit.error?.code === "ENOENT") {
     return {
       status: "error",
       log: "! latexmk was not found. Install TeX Live: sudo pacman -S texlive-basic texlive-latex texlive-binextra\n",
       durationMs,
       hasPdf: existsSync(path.join(viewDir, `${stem(main)}.pdf`)),
+      engine,
     };
   }
 
   const name = stem(main);
-  const log = await fs.readFile(path.join(buildDir, `${name}.log`), "utf8").catch(() => exit.output ?? "");
+  const log = await fs
+    .readFile(path.join(buildDir, `${name}.log`))
+    .then((b) => new TextDecoder().decode(b))
+    .catch(() => exit.output ?? "");
+  if (job.timedOut) {
+    return { status: "timeout", log, durationMs, hasPdf: existsSync(path.join(viewDir, `${name}.pdf`)), engine };
+  }
   const pdf = path.join(buildDir, `${name}.pdf`);
   const fresh = existsSync(pdf) && (await fs.stat(pdf)).mtimeMs >= started - 1000;
   if (fresh) {
@@ -285,6 +675,7 @@ async function compile({ mainFile }) {
     log,
     durationMs,
     hasPdf: existsSync(path.join(viewDir, `${name}.pdf`)),
+    engine,
   };
 }
 
@@ -411,6 +802,62 @@ async function gitPull() {
   return (stdout + stderr).trim() || "Up to date";
 }
 
+// ---------- system ----------
+// A dev machine is not the session: these report nothing, unless
+// OVERLEAFY_FAKE_SYSTEM=1 asks for stand-in values to try the UI with.
+
+const FAKE = process.env.OVERLEAFY_FAKE_SYSTEM === "1";
+const fake = { brightness: 60, volume: 40, muted: false, wifi: "Home" };
+
+async function systemStatus() {
+  return {
+    battery: FAKE ? { percent: 76, charging: false } : null,
+    wifi: FAKE ? fake.wifi : null,
+    can: { wifi: FAKE, brightness: FAKE, volume: FAKE, power: FAKE },
+  };
+}
+
+async function wifiScan() {
+  if (!FAKE) throw new HttpError(501, "Wi-Fi needs NetworkManager: sudo pacman -S networkmanager");
+  return [
+    { ssid: "Home", signal: 82, secure: true, connected: fake.wifi === "Home" },
+    { ssid: "eduroam", signal: 64, secure: true, connected: fake.wifi === "eduroam" },
+    { ssid: "Cafe Free", signal: 41, secure: false, connected: fake.wifi === "Cafe Free" },
+  ];
+}
+
+async function wifiConnect({ ssid, password }) {
+  if (!FAKE) throw new HttpError(501, "Wi-Fi needs NetworkManager");
+  if (ssid !== "Cafe Free" && password === "wrong") throw new HttpError(400, `Wrong password for ${ssid}`);
+  fake.wifi = ssid;
+  return null;
+}
+
+async function wifiSetEnabled({ enabled }) {
+  if (!FAKE) throw new HttpError(501, "Wi-Fi needs NetworkManager");
+  if (!enabled) fake.wifi = null;
+  return null;
+}
+
+async function adjustBrightness({ step }) {
+  if (!FAKE) throw new HttpError(501, "Brightness needs brightnessctl");
+  fake.brightness = Math.max(5, Math.min(100, fake.brightness + step));
+  return fake.brightness;
+}
+
+async function adjustVolume({ step }) {
+  if (!FAKE) throw new HttpError(501, "Volume needs PipeWire");
+  if (step === 0) fake.muted = !fake.muted;
+  else fake.volume = Math.max(0, Math.min(100, fake.volume + step));
+  return fake.muted ? "Muted" : `${fake.volume}%`;
+}
+
+async function power({ action }) {
+  if (!["suspend", "reboot", "poweroff"].includes(action)) throw new HttpError(400, `Unknown power action ${action}`);
+  console.log(`(dev) would ${action} now`);
+  return null;
+}
+
 // ---------- HTTP ----------
 
 async function startupProject() {
@@ -422,10 +869,28 @@ const methods = {
   listProjects,
   openProject,
   createProject,
+  setProjectSettings,
+  importProject,
+  cloneProject,
   listFiles,
   readFile,
   writeFile,
+  convertToUtf8,
+  renamePath,
+  deletePath,
+  copyPath,
+  listPlaces,
+  mountDrive,
+  ejectDrive,
+  listDir,
+  importFiles,
+  exportPdf,
+  exportZip,
   compile,
+  cancelCompile: async () => {
+    cancelCompile();
+    return null;
+  },
   syncForward,
   syncInverse,
   gitStatus,
@@ -435,6 +900,13 @@ const methods = {
   gitRestore,
   gitPush,
   gitPull,
+  systemStatus,
+  wifiScan,
+  wifiConnect,
+  wifiSetEnabled,
+  adjustBrightness,
+  adjustVolume,
+  power,
 };
 
 function send(res, status, body, type = "application/json") {
