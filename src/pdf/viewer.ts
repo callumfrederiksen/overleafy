@@ -92,6 +92,16 @@ export class PdfViewer {
     this.emptyEl.textContent = text;
   }
 
+  /** Drops the current PDF, e.g. when another project opens. */
+  clear(): void {
+    this.version++;
+    const old = this.doc;
+    this.doc = null;
+    this.syncSlots([]);
+    this.emptyEl.hidden = false;
+    if (old) void old.loadingTask.destroy();
+  }
+
   /** Shows a new PDF without a flash. */
   async load(data: Uint8Array): Promise<void> {
     const version = ++this.version;

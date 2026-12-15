@@ -3,6 +3,8 @@ import { fuzzy } from "./fuzzy";
 export interface PaletteItem {
   label: string;
   detail?: string;
+  /** Dimmed, e.g. a file that cannot be chosen here but shows context. */
+  muted?: boolean;
   run(): unknown;
 }
 
@@ -13,6 +15,12 @@ export interface PaletteOptions {
   /** Called with the typed text when Enter is pressed and nothing is selected (or in prompt mode). */
   onSubmitText?(text: string): unknown;
   initialText?: string;
+  /** A muted line above the input, e.g. the folder being browsed. */
+  heading?: string;
+  /** Hides what is typed (Wi-Fi passwords). */
+  password?: boolean;
+  /** Backspace in an empty input, e.g. up one folder. */
+  onBack?(): unknown;
 }
 
 const MAX_RESULTS = 60;
@@ -56,7 +64,7 @@ export class Palette {
     box.setAttribute("role", "dialog");
     box.setAttribute("aria-label", options.placeholder);
     const input = document.createElement("input");
-    input.type = "text";
+    input.type = options.password ? "password" : "text";
     input.placeholder = options.placeholder;
     input.spellcheck = false;
     input.setAttribute("autocomplete", "off");
@@ -68,6 +76,13 @@ export class Palette {
     input.setAttribute("role", "combobox");
     input.setAttribute("aria-controls", list.id);
     input.setAttribute("aria-expanded", "true");
+    if (options.heading) {
+      const heading = document.createElement("div");
+      heading.className = "palette-heading";
+      // Paths truncate from the start (rtl); the isolate keeps slashes in order.
+      heading.textContent = `\u2066${options.heading}\u2069`;
+      box.append(heading);
+    }
     box.append(input);
     if (options.items) box.append(list);
     scrim.append(box);
@@ -100,7 +115,7 @@ export class Palette {
       }
       scored.forEach(({ item, match }, index) => {
         const li = document.createElement("li");
-        li.className = "palette-item";
+        li.className = item.muted ? "palette-item muted" : "palette-item";
         li.setAttribute("role", "option");
         li.id = `palette-option-${index}`;
         li.setAttribute("aria-selected", String(index === selected));
@@ -141,6 +156,11 @@ export class Palette {
       if (event.key === "Escape") {
         event.preventDefault();
         this.close();
+      } else if (event.key === "Backspace" && input.value === "" && options.onBack) {
+        event.preventDefault();
+        const back = options.onBack;
+        this.close();
+        void back();
       } else if (event.key === "Enter") {
         event.preventDefault();
         if (!options.items) {

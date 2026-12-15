@@ -1,4 +1,4 @@
-import type { GitStatus } from "../backend/api";
+import type { Battery, GitStatus } from "../backend/api";
 
 export type CompileState = "idle" | "busy" | "ok" | "warning" | "error";
 
@@ -27,6 +27,11 @@ export class TopBar {
   private tabsEl: HTMLElement;
   private gitEl: HTMLButtonElement;
   private statusEl: HTMLButtonElement;
+  private sessionEl: HTMLElement;
+  private batteryEl: HTMLSpanElement;
+  private clockEl: HTMLSpanElement;
+  private flashEl: HTMLSpanElement;
+  private flashTimer = 0;
 
   constructor(callbacks: TopBarCallbacks) {
     this.el = document.createElement("header");
@@ -62,9 +67,60 @@ export class TopBar {
     this.statusEl.title = "Next problem (F8)";
     this.statusEl.setAttribute("aria-live", "polite");
     this.statusEl.addEventListener("click", callbacks.onStatus);
-    right.append(this.gitEl, this.statusEl);
+    // The session has no desktop, so the time and battery live here, small
+    // and muted. Brief confirmations (brightness, exported to ...) replace
+    // them for a moment.
+    this.sessionEl = document.createElement("div");
+    this.sessionEl.className = "session";
+    this.flashEl = document.createElement("span");
+    this.flashEl.className = "session-flash";
+    this.flashEl.setAttribute("role", "status");
+    this.batteryEl = document.createElement("span");
+    this.batteryEl.className = "battery";
+    this.batteryEl.hidden = true;
+    this.clockEl = document.createElement("span");
+    this.clockEl.className = "clock";
+    this.sessionEl.append(this.flashEl, this.batteryEl, this.clockEl);
+    right.append(this.gitEl, this.statusEl, this.sessionEl);
 
     this.el.append(left, search, right);
+    this.tick();
+  }
+
+  private tick(): void {
+    const now = new Date();
+    this.clockEl.textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    this.clockEl.title = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    // Wake on the next minute boundary.
+    window.setTimeout(() => this.tick(), 60_000 - (Date.now() % 60_000) + 50);
+  }
+
+  /** Shows the battery, or hides it on a machine without one. */
+  setBattery(battery: Battery | null): void {
+    this.batteryEl.hidden = !battery;
+    if (!battery) return;
+    const low = battery.percent <= 15 && !battery.charging;
+    this.batteryEl.dataset.low = String(low);
+    this.batteryEl.title = `Battery ${battery.percent}%${battery.charging ? ", charging" : ""}`;
+    const fill = Math.max(1, Math.round((battery.percent / 100) * 12));
+    this.batteryEl.innerHTML =
+      `<svg width="18" height="10" viewBox="0 0 18 10" aria-hidden="true">` +
+      `<rect x="0.5" y="0.5" width="15" height="9" rx="2" fill="none" stroke="currentColor"/>` +
+      `<rect x="16" y="3" width="1.5" height="4" rx="0.5" fill="currentColor"/>` +
+      `<rect x="2" y="2" width="${fill}" height="6" rx="1" fill="currentColor"/>` +
+      (battery.charging ? `<path d="M8.5 1.5 6 5.2h2.4L7.4 8.5 10.2 4.6H7.8z" fill="var(--surface)"/>` : "") +
+      `</svg><span>${battery.percent}%</span>`;
+  }
+
+  /** A short confirmation in place of the clock, e.g. "Brightness 60%". */
+  flash(text: string, ms = 2500): void {
+    this.flashEl.textContent = text;
+    this.sessionEl.dataset.flash = "true";
+    window.clearTimeout(this.flashTimer);
+    this.flashTimer = window.setTimeout(() => {
+      this.sessionEl.dataset.flash = "false";
+      this.flashEl.textContent = "";
+    }, ms);
   }
 
   setProject(name: string): void {
