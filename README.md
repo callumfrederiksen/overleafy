@@ -56,17 +56,29 @@ Every action is in the command palette (`Ctrl+K`), with its key.
 | `F2` | Rename or move the file (references to it are updated) |
 | `Ctrl+Shift+Delete` | Delete the file (it stays in history) |
 | `Ctrl+Shift+Enter` | Stop a compile that is taking too long |
+| `Ctrl+Shift+F` / `Ctrl+Shift+H` | Find in all files / replace in all files (asks first, saves a version) |
+| `Ctrl+Shift+O` | Outline: jump to any chapter or section |
+| `Ctrl+Shift+C` | Word count: whole document, each chapter, the selection |
+| `F7` | Next misspelt word, with suggestions and "add to dictionary" |
+| `Ctrl+Shift+J` | Insert a snippet (or type `fig`, `tab`, `eq`, `item`, `frame`… alone on a line) |
+| `Ctrl+Shift+B` | Add a reference from a DOI, arXiv id or ISBN (needs the internet) |
 | `Ctrl+F11` / `Ctrl+F12` | Brightness down / up (the brightness and volume keys work too) |
 | `Ctrl+Q` | Quit (log out of the session) |
 
-On the start screen: `Ctrl+N` new project, `Ctrl+I` import a folder or `.zip`,
-`Ctrl+L` clone from Git.
+On the start screen: `Ctrl+N` new project (article, thesis, research paper,
+Beamer slides, lab report, problem sheet or letter), `Ctrl+I` import a folder
+or `.zip`, `Ctrl+L` clone from Git.
 
 From the palette: export the project as a `.zip`, choose the main file and
 the engine (pdfLaTeX, XeLaTeX, LuaLaTeX; picked automatically otherwise),
 allow shell escape for minted, Wi-Fi, volume, suspend, restart, shut down,
 set a Git remote and show this computer's SSH key (and save it to a USB
-drive, to add to GitHub from another machine).
+drive, to add to GitHub from another machine), and the spell-check language
+(British English by default; install `hunspell-en_us`, `hunspell-de`,
+`hunspell-fr-comprehensive` or `hunspell-es_es` for others, or turn it off).
+
+Only two things use the network, and only when you ask: Git push and pull,
+and looking up a reference. Everything else works on a plane.
 
 ## Never losing work
 
@@ -131,8 +143,10 @@ on the line that caused them, tabs and the file switcher, Git history and
 remotes, the command palette, Vim and Emacs modes, and the P0 list: files in
 and out (USB, zip, Git), file management, multi-file projects with
 automatic main-file and engine detection, bibliographies, never losing
-work, and session controls.
+work, and session controls; and the P1 list: spell check (British English),
+find and replace across files, outline and word count, templates,
+snippets, DOI/arXiv/ISBN lookup, and a cached preamble that makes
+recompiles of long documents about 40% faster.
 
-Next (P1): spell check (British English), find across files, outline and
-word count, templates, snippets, DOI/arXiv/ISBN lookup, and a cached
-preamble for faster compiles on long documents.
+Next: track changes stored in Git, math hover preview, running code in
+documents (minted / pythontex), a self-hosted web version.
