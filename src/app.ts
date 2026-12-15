@@ -9,6 +9,7 @@ import { type Command, CommandRegistry } from "./ui/commands";
 import { clearError, confirmDestructive, showError } from "./ui/feedback";
 import { SpellChecker, WorkerEngine } from "./spell/checker";
 import { misspellings } from "./editor/spelling";
+import { replaceAll, searchFiles } from "./latex/search";
 import { HistoryOverlay } from "./ui/history";
 import { Palette, type PaletteItem } from "./ui/palette";
 import { renderStart } from "./ui/start";
@@ -38,6 +39,8 @@ const COMPILE_DELAY_MS = 350;
 const TEXT_FILE = /\.(tex|sty|cls|bib|bst|bbx|cbx|cfg|def|ltx|dtx|txt|md|csv|dat|tsv|json|ya?ml|py|r|jl|m|gp|plt|lua|sh|gitignore|latexmkrc)$|(^|\/)(latexmkrc|\.latexmkrc|Makefile|README)$/i;
 const IMAGE_FILE = /\.(png|jpe?g|pdf|eps|svg)$/i;
 const INDEXED_FILE = /\.(tex|sty|cls|bib)$/i;
+/** Files find-in-files looks through. */
+const SEARCHABLE_FILE = /\.(tex|sty|cls|bib|bbx|cbx|txt|md|csv|dat|tsv)$/i;
 /** Folders images usually live in; an imported image goes into the first that exists. */
 const IMAGE_DIRS = ["figures", "figs", "images", "img", "graphics", "pictures"];
 /** An autosave version is recorded at most this often while editing. */
@@ -863,6 +866,93 @@ export class App {
   }
 
   /** Points \input, \includegraphics and friends at a renamed file. */
+  // ---------- find and replace across files ----------
+
+  /** Every searchable file's latest text: the editor's if open, else the index's. */
+  private async searchableFiles(): Promise<{ path: string; text: string }[]> {
+    const paths = this.project?.files.filter((f) => SEARCHABLE_FILE.test(f)) ?? [];
+    const out: { path: string; text: string }[] = [];
+    for (const path of paths) {
+      const text = this.editor.text(path) ?? this.index.text(path) ?? (await this.backend.readFile(path).catch(() => null));
+      if (text != null) out.push({ path, text });
+    }
+    return out;
+  }
+
+  private async findInFiles(initial = ""): Promise<void> {
+    if (!this.project) return;
+    const files = await this.searchableFiles();
+    this.palette.open(
+      {
+        placeholder: "Find in all files · /regex/ · capitals match case",
+        initialText: initial || this.editor.selectedText(),
+        search: (query) => {
+          const matches = searchFiles(files, query, { limit: 200 });
+          return matches.map((m) => ({
+            label: m.preview,
+            detail: `${m.path}:${m.line}`,
+            run: async () => {
+              await this.openFile(m.path);
+              this.editor.selectRange(m.from, m.to);
+            },
+          }));
+        },
+      },
+      () => this.editor.focus(),
+    );
+  }
+
+  private promptReplaceInFiles(): void {
+    if (!this.project) return;
+    this.palette.open(
+      {
+        placeholder: "Replace in all files: find what? (/regex/ allowed)",
+        initialText: this.editor.selectedText(),
+        onSubmitText: (query) => {
+          if (!query) return;
+          this.palette.open(
+            {
+              placeholder: `Replace "${query}" with… ($1 for regex groups)`,
+              onSubmitText: (replacement) => void this.replaceInFiles(query, replacement),
+            },
+            () => this.editor.focus(),
+          );
+        },
+      },
+      () => this.editor.focus(),
+    );
+  }
+
+  private async replaceInFiles(query: string, replacement: string): Promise<void> {
+    const files = await this.searchableFiles();
+    const changes = files
+      .map((f) => ({ path: f.path, ...replaceAll(f.text, query, replacement) }))
+      .filter((c) => c.count > 0);
+    const total = changes.reduce((n, c) => n + c.count, 0);
+    if (!total) {
+      this.topbar.flash(`No matches for "${query}"`);
+      return;
+    }
+    const ok = await confirmDestructive(
+      `Replace ${total} match${total === 1 ? "" : "es"}?`,
+      `"${query}" becomes "${replacement}" in ${changes.length} file${changes.length === 1 ? "" : "s"}. A version is saved first, so this can be undone from history (Ctrl+G).`,
+      "Replace all",
+    );
+    if (!ok) return;
+    await this.save("Before replacing in all files").catch(() => undefined);
+    for (const change of changes) {
+      if (this.editor.isOpen(change.path)) {
+        this.editor.replaceText(change.path, change.text);
+        this.dirty.add(change.path);
+      } else await this.backend.writeFile(change.path, change.text).catch((e) => showError(errorMessage(e)));
+      this.index.update(change.path, change.text);
+      this.changedSinceCommit.add(change.path);
+    }
+    await this.flush();
+    void this.compileNow();
+    this.topbar.flash(`Replaced ${total} in ${changes.length} file${changes.length === 1 ? "" : "s"}`);
+  }
+
   private async rewriteReferences(from: string, to: string): Promise<number> {
     let total = 0;
     for (const file of this.project?.files.filter((f) => /\.(tex|sty|cls)$/i.test(f)) ?? []) {
@@ -1529,6 +1619,8 @@ export class App {
         },
       },
       { id: "layout.split", title: "Layout: code and PDF side by side", run: () => this.applyLayout("split") },
+      { id: "find.files", title: "Find in all files", key: "Ctrl+Shift+F", when: inProject, run: () => this.findInFiles() },
+      { id: "find.replace", title: "Replace in all files", key: "Ctrl+Shift+H", when: inProject, run: () => this.promptReplaceInFiles() },
       { id: "spell.next", title: "Spelling: next mistake", key: "F7", when: inProject, run: () => this.nextMisspelling() },
       { id: "spell.language", title: "Spelling: language, or off…", run: () => this.chooseSpellLanguage() },
       {

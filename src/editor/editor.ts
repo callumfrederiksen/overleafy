@@ -211,6 +211,13 @@ export class Editor {
     this.view.focus();
   }
 
+  /** The selected text in the active file, if it is on one line (for search prompts). */
+  selectedText(): string {
+    const { from, to } = this.view.state.selection.main;
+    const text = this.view.state.sliceDoc(from, to);
+    return text.includes("\n") ? "" : text;
+  }
+
   /** The cursor offset in the active file. */
   cursorOffset(): number {
     return this.view.state.selection.main.head;

@@ -304,6 +304,31 @@ try {
     await page.waitFor("!document.querySelector('.cm-misspelt')", 5000, "underline gone");
   });
 
+  await step("find in all files jumps to the match; replace in all files asks first", async () => {
+    await page.key("Ctrl+Shift+f");
+    await page.waitFor("document.querySelector('.palette input')");
+    await page.type("referenced");
+    await page.waitFor("[...document.querySelectorAll('.palette-item')].some(li => li.textContent.includes('report.tex:'))", 10000, "result");
+    await page.shot(path.join(out, "13-find.png"));
+    await page.key("Enter");
+    await page.waitFor("getSelection().toString() === 'referenced' || document.querySelector('.cm-selectionBackground')", 5000, "selected");
+    await page.key("Ctrl+Shift+h");
+    await page.waitFor("document.querySelector('.palette input')");
+    await page.eval("document.querySelector('.palette input').select()");
+    await page.type("Intro");
+    await page.key("Enter");
+    await page.waitFor("document.querySelector('.palette input')?.placeholder.startsWith('Replace')", 5000, "replacement prompt");
+    await page.type("Opening");
+    await page.key("Enter");
+    await page.waitFor("document.querySelector('.modal')?.textContent.includes('Replace')", 10000, "confirm");
+    await page.key("Tab");
+    await page.key("Enter");
+    await page.waitFor("(document.querySelector('.session-flash')?.textContent ?? '').startsWith('Replaced')", 10000, "replaced");
+    await sleep(800);
+    const intro = readFileSync(path.join(projects, "Lab report/chapters/01-intro.tex"), "utf8");
+    if (!intro.includes("\\section{Opening}")) throw new Error(`chapter not rewritten: ${intro}`);
+  });
+
   await step("shutdown asks first and Escape cancels", async () => {
     await page.key("Ctrl+k");
     await choose("Shut down");
