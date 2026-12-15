@@ -103,7 +103,17 @@ if [[ $USE_NM == 1 && $nm_active == 0 ]]; then
   NETWORK=(networkmanager)
 fi
 
-sudo pacman -Syu --needed --noconfirm "${BASE[@]}" "${RUNTIME[@]}" "${BUILD[@]}" "${TEX[@]}" "${LOGIN[@]}" "${NETWORK[@]}"
+# A mirror that drops connections partway through a few GB of TeX Live
+# should not end the install: pacman keeps what it fetched, so each retry
+# only downloads what is still missing.
+for attempt in 1 2 3 4; do
+  if sudo pacman -Syu --needed --noconfirm "${BASE[@]}" "${RUNTIME[@]}" "${BUILD[@]}" "${TEX[@]}" "${LOGIN[@]}" "${NETWORK[@]}"; then
+    break
+  fi
+  [[ $attempt == 4 ]] && die "pacman could not download every package. Check the connection (or /etc/pacman.d/mirrorlist), then run this again: it carries on where it stopped."
+  note "Some downloads failed (a busy mirror or a dropped connection). Trying again in $((attempt * 10)) s; finished downloads are kept."
+  sleep $((attempt * 10))
+done
 
 # ---------- source ----------
 
