@@ -166,3 +166,10 @@ test("keeps Windows line endings and a byte-order mark when saving", async () =>
   await call("writeFile", { path: "unix.tex", content: "x\ny\n" });
   assert.equal(readFileSync(path.join(root, "unix.tex"), "utf8"), "x\ny\n");
 });
+
+test("overlapping compiles never share the build folder: only the newest runs", async () => {
+  await call("createProject", { name: "Racing" });
+  const [first, second] = await Promise.all([call("compile", { mainFile: "main.tex" }), call("compile", { mainFile: "main.tex" })]);
+  assert.equal(first.status, "cancelled");
+  assert.notEqual(second.status, "cancelled");
+});

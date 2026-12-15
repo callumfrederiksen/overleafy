@@ -341,7 +341,7 @@ pub async fn compile(state: State<'_, AppState>, main_file: String) -> Result<Co
 
 #[tauri::command]
 pub fn cancel_compile(state: State<'_, AppState>) {
-    state.compiler.cancel();
+    state.compiler.stop();
 }
 
 #[tauri::command]

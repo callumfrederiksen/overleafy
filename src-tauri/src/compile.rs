@@ -6,7 +6,7 @@ use crate::project::{ProjectSettings, BUILD_DIR, VIEW_DIR};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::process::Command;
@@ -110,9 +110,19 @@ struct Running {
 #[derive(Default)]
 pub struct Compiler {
     running: Mutex<Option<Running>>,
+    /// Bumped by every compile request; only the newest may start TeX.
+    generation: AtomicU64,
+    /// Held for a whole compile, so two runs never share the build folder.
+    gate: tokio::sync::Mutex<()>,
 }
 
 impl Compiler {
+    /// The user's Stop: also stops a compile that has not started TeX yet.
+    pub fn stop(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.cancel();
+    }
+
     /// Kills the running compile, if any, with its engine and biber.
     pub fn cancel(&self) {
         if let Some(running) = self.running.lock().unwrap().take() {
@@ -127,7 +137,22 @@ impl Compiler {
 
     pub async fn compile(&self, root: &Path, settings: &ProjectSettings) -> Result<CompileResult> {
         let main_file = settings.main_file.as_str();
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let superseded = || self.generation.load(Ordering::SeqCst) != generation;
+        let cancelled_result = |engine: &str| CompileResult {
+            status: "cancelled",
+            log: String::new(),
+            duration_ms: 0,
+            has_pdf: false,
+            engine: engine.into(),
+        };
+        // Stop the running compile, then wait for it to let go of the build
+        // folder. Typing fast queues several requests: only the newest runs.
         self.cancel();
+        let _gate = self.gate.lock().await;
+        if superseded() {
+            return Ok(cancelled_result("pdflatex"));
+        }
         let build_dir = root.join(BUILD_DIR);
         let view_dir = root.join(VIEW_DIR);
         tokio::fs::create_dir_all(&build_dir).await?;
@@ -167,6 +192,9 @@ impl Compiler {
         let log_path = build_dir.join(format!("{stem}.log"));
         let _ = tokio::fs::remove_file(&log_path).await;
 
+        if superseded() {
+            return Ok(cancelled_result(engine));
+        }
         let started = Instant::now();
         let started_wall = SystemTime::now();
         let spawned = Command::new("latexmk")
@@ -200,6 +228,11 @@ impl Compiler {
         let cancelled = Arc::new(AtomicBool::new(false));
         let pgid = child.id().map(|id| id as i32).unwrap_or(0);
         *self.running.lock().unwrap() = Some(Running { pgid, cancelled: cancelled.clone() });
+        // A newer request that arrived while this one was starting could not
+        // see it to cancel it.
+        if superseded() {
+            self.cancel();
+        }
 
         let waited = tokio::time::timeout(timeout(), child.wait_with_output()).await;
         let output = match waited {
@@ -373,6 +406,20 @@ async fn copy_atomically(from: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlapping_compiles_run_one_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("overleafy-race-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.tex"), "\\documentclass{article}\\begin{document}x\\end{document}").unwrap();
+        let settings = ProjectSettings { main_file: "main.tex".into(), ..Default::default() };
+        let compiler = Compiler::default();
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let (first, second) = runtime.block_on(async { tokio::join!(compiler.compile(&dir, &settings), compiler.compile(&dir, &settings)) });
+        assert_eq!(first.unwrap().status, "cancelled");
+        assert_ne!(second.unwrap().status, "cancelled");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn picks_engines() {

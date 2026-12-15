@@ -582,6 +582,12 @@ function stem(file) {
   return path.basename(file).replace(/\.tex$/, "");
 }
 
+/** The user's Stop: also stops a compile that has not started TeX yet. */
+function stopCompile() {
+  compileGeneration++;
+  cancelCompile();
+}
+
 function cancelCompile() {
   const running = state.compile;
   if (!running) return;
@@ -665,7 +671,26 @@ function pickEngine(setting, text) {
 
 const COMPILE_TIMEOUT_MS = Number(process.env.OVERLEAFY_COMPILE_TIMEOUT ?? 120) * 1000;
 
-async function compile({ mainFile }) {
+/** Only one compile at a time uses the build folder; only the newest runs. */
+let compileGeneration = 0;
+let compileGate = Promise.resolve();
+
+async function compile(args) {
+  const generation = ++compileGeneration;
+  cancelCompile();
+  const previous = compileGate;
+  let release;
+  compileGate = new Promise((resolve) => (release = resolve));
+  await previous;
+  try {
+    if (generation !== compileGeneration) return { status: "cancelled", log: "", durationMs: 0, hasPdf: false, engine: "pdflatex" };
+    return await compileNow(args, () => generation !== compileGeneration);
+  } finally {
+    release();
+  }
+}
+
+async function compileNow({ mainFile }, superseded) {
   const root = requireRoot();
   const main = mainFile || state.mainFile;
   resolveInProject(main);
@@ -676,7 +701,6 @@ async function compile({ mainFile }) {
   if (!existsSync(path.join(root, main))) {
     throw new HttpError(404, `The main file ${main} is missing. Choose another with Ctrl+K, then "main file".`);
   }
-  cancelCompile();
 
   const buildDir = path.join(root, BUILD_DIR);
   const viewDir = path.join(root, VIEW_DIR);
@@ -700,6 +724,7 @@ async function compile({ mainFile }) {
   args.push(`-outdir=${BUILD_DIR}`, main);
 
   const job = { cancelled: false, timedOut: false, child: null };
+  if (superseded()) return { status: "cancelled", log: "", durationMs: 0, hasPdf: false, engine };
   const exit = await new Promise((resolve) => {
     let child;
     try {
@@ -715,6 +740,8 @@ async function compile({ mainFile }) {
     }
     job.child = child;
     state.compile = job;
+    // A newer request that arrived while this one was starting could not see it.
+    if (superseded()) cancelCompile();
     let output = "";
     child.stdout.on("data", (d) => (output += d));
     child.stderr.on("data", (d) => (output += d));
@@ -1053,7 +1080,7 @@ const methods = {
   saveText,
   compile,
   cancelCompile: async () => {
-    cancelCompile();
+    stopCompile();
     return null;
   },
   syncForward,
