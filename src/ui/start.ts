@@ -4,6 +4,8 @@ export interface StartCallbacks {
   onOpen(root: string): unknown;
   onNew(): unknown;
   onOpenPath(): unknown;
+  onImport(): unknown;
+  onClone(): unknown;
 }
 
 /**
@@ -23,6 +25,8 @@ export function renderStart(projects: ProjectSummary[], callbacks: StartCallback
   const actions: { label: string; detail: string; run: () => unknown }[] = [
     { label: "New project", detail: "Ctrl+N", run: callbacks.onNew },
     { label: "Open a folder", detail: "Ctrl+O", run: callbacks.onOpenPath },
+    { label: "Import a folder or .zip (USB, Downloads, Overleaf)", detail: "Ctrl+I", run: callbacks.onImport },
+    { label: "Clone from Git", detail: "Ctrl+L", run: callbacks.onClone },
   ];
   inner.append(section("Start", actions.map((a) => button(a.label, a.detail, a.run, "kbd"))));
 
@@ -52,7 +56,7 @@ export function renderStart(projects: ProjectSummary[], callbacks: StartCallback
   // Focus the most recent project, or "New project" on first run.
   queueMicrotask(() => {
     const buttons = el.querySelectorAll<HTMLButtonElement>(".start-list button");
-    (buttons[projects.length ? 2 : 0] ?? buttons[0])?.focus();
+    (buttons[projects.length ? actions.length : 0] ?? buttons[0])?.focus();
   });
   return el;
 }

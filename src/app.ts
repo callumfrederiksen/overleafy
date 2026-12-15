@@ -1,8 +1,10 @@
-import type { Backend, Commit, Project } from "./backend/api";
+import type { Backend, Commit, PowerAction, Project, ProjectSettings, SystemStatus } from "./backend/api";
 import { Editor, type KeymapMode } from "./editor/editor";
 import { type Diagnostic, parseLog } from "./latex/logparser";
 import { ProjectIndexStore } from "./latex/project-index";
+import { updateReferences } from "./latex/references";
 import { PdfViewer } from "./pdf/viewer";
+import { Browser, joinName, parentOf, safeFileName, setHome, tildify } from "./ui/browse";
 import { type Command, CommandRegistry } from "./ui/commands";
 import { confirmDestructive, showError } from "./ui/feedback";
 import { HistoryOverlay } from "./ui/history";
@@ -18,6 +20,10 @@ interface Settings {
   keymap: KeymapMode;
   layout: Layout;
   lastProject?: string;
+  /** Last export path per project root, for Export again (Ctrl+Shift+E). */
+  exports?: Record<string, string>;
+  /** Last folder files were imported from. */
+  lastImportDir?: string;
 }
 
 const SETTINGS_KEY = "overleafy.settings";
@@ -26,9 +32,14 @@ const COMPILE_DELAY_MS = 350;
 const TEXT_FILE = /\.(tex|sty|cls|bib|bst|bbx|cbx|cfg|def|ltx|dtx|txt|md|csv|dat|tsv|json|ya?ml|py|r|jl|m|gp|plt|lua|sh|gitignore|latexmkrc)$|(^|\/)(latexmkrc|\.latexmkrc|Makefile|README)$/i;
 const IMAGE_FILE = /\.(png|jpe?g|pdf|eps|svg)$/i;
 const INDEXED_FILE = /\.(tex|sty|cls|bib)$/i;
+/** Folders images usually live in; an imported image goes into the first that exists. */
+const IMAGE_DIRS = ["figures", "figs", "images", "img", "graphics", "pictures"];
+/** An autosave version is recorded at most this often while editing. */
+const AUTOSAVE_MS = 10 * 60 * 1000;
+const STATUS_POLL_MS = 30 * 1000;
 
 function loadSettings(): Settings {
-  const defaults: Settings = { theme: "dark", keymap: "default", layout: "split" };
+  const defaults: Settings = { theme: "light", keymap: "default", layout: "split" };
   try {
     return { ...defaults, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") };
   } catch {
@@ -37,7 +48,17 @@ function loadSettings(): Settings {
 }
 
 function errorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  // Machine-readable prefixes from the backend (see api.ts) are not for people.
+  return message.replace(/^(NOT_UTF8|BINARY|EXISTS):/, "");
+}
+
+function rawMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function basename(path: string): string {
+  return path.split("/").pop() ?? path;
 }
 
 export class App {
@@ -63,6 +84,14 @@ export class App {
   private diagnostics: Diagnostic[] = [];
   private compileTimer = 0;
   private compileSeq = 0;
+  private compileStarted = 0;
+  private compileTicker = 0;
+  /** The last compile ended in errors, so the PDF on screen is older. */
+  private pdfIsStale = false;
+  private browser: Browser;
+  private system: SystemStatus | null = null;
+  private batteryWarned = 0;
+  private autosaveTimer = 0;
 
   constructor(
     root: HTMLElement,
@@ -104,9 +133,21 @@ export class App {
       onClose: () => this.editor.focus(),
     });
 
+    this.browser = new Browser(backend, this.palette, () => this.editor.focus());
+    this.browser.flash = (text) => this.topbar.flash(text);
+
     this.registerCommands();
+    void this.pollSystem();
+    window.setInterval(() => void this.pollSystem(), STATUS_POLL_MS);
+    void backend.listPlaces().then((places) => {
+      const home = places.find((p) => p.kind === "home");
+      if (home) setHome(home.path);
+    }, () => undefined);
     window.addEventListener("keydown", (event) => this.onKey(event), { capture: true });
     window.addEventListener("beforeunload", () => void this.flush());
+    // Writing to disk on every pause already happens; this also covers
+    // switching away (another TTY, suspend) mid-word.
+    document.addEventListener("visibilitychange", () => void this.flush());
     this.applyTheme(this.settings.theme);
     this.applyLayout(this.settings.layout);
     void this.editor.setKeymapMode(this.settings.keymap);
@@ -159,7 +200,7 @@ export class App {
   // ---------- projects ----------
 
   private async showStart(): Promise<void> {
-    await this.flush();
+    await this.autosave("Autosave");
     this.project = null;
     this.tabs = [];
     this.topbar.setProject("Overleafy");
@@ -173,13 +214,29 @@ export class App {
         onOpen: (root) => this.openProject(root).catch((e) => showError(errorMessage(e))),
         onNew: () => this.promptNewProject(),
         onOpenPath: () => this.promptOpenPath(),
+        onImport: () => this.importProject(),
+        onClone: () => this.promptClone(),
       }),
     );
   }
 
   private async openProject(root: string): Promise<void> {
-    await this.flush();
+    await this.autosave("Autosave");
     const project = await this.backend.openProject(root);
+    this.showProject(project);
+    this.index.setFiles(project.files);
+    await Promise.all(
+      project.files
+        .filter((f) => INDEXED_FILE.test(f))
+        .slice(0, 400)
+        .map(async (f) => this.index.update(f, await this.backend.readFile(f).catch(() => ""))),
+    );
+    await this.openFile(project.mainFile);
+    void this.refreshGit();
+    void this.compileNow();
+  }
+
+  private showProject(project: Project): void {
     for (const path of this.editor.openPaths()) this.editor.close(path);
     this.project = project;
     this.tabs = [];
@@ -191,18 +248,9 @@ export class App {
     document.title = `${project.name} · Overleafy`;
     this.topbar.setProject(project.name);
     this.body.replaceChildren(this.workspace);
+    this.viewer.clear();
     this.viewer.setEmptyMessage("Compiling…");
-
-    this.index.setFiles(project.files);
-    await Promise.all(
-      project.files
-        .filter((f) => INDEXED_FILE.test(f))
-        .slice(0, 400)
-        .map(async (f) => this.index.update(f, await this.backend.readFile(f).catch(() => ""))),
-    );
-    await this.openFile(project.mainFile);
-    void this.refreshGit();
-    void this.compileNow();
+    this.pdfIsStale = false;
   }
 
   private promptNewProject(): void {
@@ -265,8 +313,25 @@ export class App {
       try {
         text = await this.backend.readFile(path);
       } catch (e) {
-        showError(errorMessage(e));
-        return;
+        if (rawMessage(e).includes("NOT_UTF8:")) {
+          const ok = await confirmDestructive(
+            `Convert ${basename(path)} to UTF-8?`,
+            `${path} uses an older encoding (Latin-1 or Windows-1252). Overleafy edits UTF-8 only. Converting keeps every character and switches inputenc to utf8 if needed; the original stays in history (Ctrl+G).`,
+            "Convert",
+          );
+          if (!ok) return;
+          try {
+            await this.save(`Save before converting ${basename(path)}`);
+            await this.backend.convertToUtf8(path);
+            text = await this.backend.readFile(path);
+          } catch (e2) {
+            showError(errorMessage(e2));
+            return;
+          }
+        } else {
+          showError(errorMessage(e));
+          return;
+        }
       }
       if (!this.editor.isOpen(path)) {
         this.editor.open(path, text);
@@ -320,6 +385,30 @@ export class App {
     if (text !== undefined && INDEXED_FILE.test(path)) this.index.update(path, text);
     if (!wasDirty) this.renderTabs();
     this.scheduleCompile();
+    if (!this.autosaveTimer) {
+      this.autosaveTimer = window.setTimeout(() => {
+        this.autosaveTimer = 0;
+        void this.autosave("Autosave");
+      }, AUTOSAVE_MS);
+    }
+  }
+
+  /**
+   * Records a version if anything changed since the last one: every ten
+   * minutes of editing, and before leaving a project, quitting or powering
+   * off. History then never loses more than a few minutes, even for people
+   * who never press Ctrl+S.
+   */
+  private async autosave(message: string): Promise<void> {
+    await this.flush();
+    if (!this.project || !this.changedSinceCommit.size) return;
+    try {
+      const commit = await this.backend.gitCommit(message);
+      if (commit) this.changedSinceCommit.clear();
+    } catch {
+      // A failed autosave must never interrupt; Ctrl+S reports errors.
+    }
+    void this.refreshGit();
   }
 
   /** Writes every edited file to disk. Edits made meanwhile stay dirty. */
@@ -355,23 +444,39 @@ export class App {
     window.clearTimeout(this.compileTimer);
     await this.flush();
     const seq = ++this.compileSeq;
+    this.compileStarted = Date.now();
     this.topbar.setCompile("busy", "Compiling…");
+    window.clearInterval(this.compileTicker);
+    // A long compile shows its time and how to stop it.
+    this.compileTicker = window.setInterval(() => {
+      if (seq !== this.compileSeq) return;
+      const secs = Math.round((Date.now() - this.compileStarted) / 1000);
+      if (secs >= 3) this.topbar.setCompile("busy", `Compiling… ${secs} s · Ctrl+Shift+Enter stops`);
+    }, 1000);
     let result;
     try {
       result = await this.backend.compile(this.project.mainFile);
     } catch (e) {
       if (seq === this.compileSeq) {
+        window.clearInterval(this.compileTicker);
         this.topbar.setCompile("error", "Compile failed");
         showError(errorMessage(e));
       }
       return;
     }
     // A newer compile started: its result is the one that counts.
-    if (seq !== this.compileSeq || result.status === "cancelled") return;
+    if (seq !== this.compileSeq) return;
+    window.clearInterval(this.compileTicker);
+    if (result.status === "cancelled") {
+      this.topbar.setCompile("idle", "Stopped");
+      return;
+    }
 
     this.diagnostics = parseLog(result.log, {
       mainFile: this.project.mainFile,
       extraCommands: this.index.commands(),
+      source: (file) => this.editor.text(file) ?? this.index.text(file),
+      files: this.project.files,
     });
     this.applyDiagnostics();
 
@@ -380,13 +485,20 @@ export class App {
     const seconds = (result.durationMs / 1000).toFixed(1);
     let state: CompileState = "ok";
     let text = `Compiled in ${seconds} s`;
-    if (result.status === "error" || errors) {
+    if (result.status === "timeout") {
+      state = "error";
+      text = `Stopped after ${Math.round(result.durationMs / 1000)} s`;
+      showError(
+        "The compile ran too long and was stopped. That usually means an infinite loop, such as a macro that calls itself. The last good PDF is still shown.",
+      );
+    } else if (result.status === "error" || errors) {
       state = "error";
       text = errors ? `${errors} error${errors === 1 ? "" : "s"}` : "Compile failed";
     } else if (warnings) {
       text += ` · ${warnings} warning${warnings === 1 ? "" : "s"}`;
     }
     this.topbar.setCompile(state, text);
+    this.pdfIsStale = state === "error";
 
     if (result.hasPdf) {
       try {
@@ -621,18 +733,529 @@ export class App {
     });
   }
 
+  private async updateSettings(change: Partial<ProjectSettings>): Promise<void> {
+    if (!this.project) return;
+    try {
+      const settings = await this.backend.setProjectSettings({ ...this.project.settings, ...change });
+      this.project.settings = settings;
+      this.project.mainFile = settings.mainFile;
+      void this.compileNow();
+    } catch (e) {
+      showError(errorMessage(e));
+    }
+  }
+
   private setMainFile(): void {
     const items = (this.project?.files ?? [])
       .filter((f) => f.endsWith(".tex"))
       .map((f) => ({
         label: f,
-        run: () => {
-          if (!this.project) return;
-          this.project.mainFile = f;
-          void this.compileNow();
-        },
+        detail: f === this.project?.mainFile ? "current" : undefined,
+        run: () => this.updateSettings({ mainFile: f }),
       }));
-    this.palette.open({ placeholder: "Compile which file?", items });
+    this.palette.open({ placeholder: "Compile which file?", items }, () => this.editor.focus());
+  }
+
+  private chooseEngine(): void {
+    const current = this.project?.settings.engine ?? "auto";
+    const engines: [ProjectSettings["engine"], string][] = [
+      ["auto", "Automatic (XeLaTeX for fontspec, else pdfLaTeX)"],
+      ["pdflatex", "pdfLaTeX"],
+      ["xelatex", "XeLaTeX"],
+      ["lualatex", "LuaLaTeX"],
+    ];
+    this.palette.open(
+      {
+        placeholder: "Compile with",
+        items: engines.map(([engine, label]) => ({
+          label,
+          detail: engine === current ? "current" : undefined,
+          run: () => this.updateSettings({ engine }),
+        })),
+      },
+      () => this.editor.focus(),
+    );
+  }
+
+  private async toggleShellEscape(): Promise<void> {
+    if (!this.project) return;
+    if (this.project.settings.shellEscape) {
+      await this.updateSettings({ shellEscape: false });
+      this.topbar.flash("Shell escape off");
+      return;
+    }
+    const ok = await confirmDestructive(
+      "Let this project run programs?",
+      "minted, pythontex and some other packages need shell escape: while compiling, the document can run any command as you. Only allow it for projects you wrote or trust.",
+      "Allow",
+    );
+    if (ok) {
+      await this.updateSettings({ shellEscape: true });
+      this.topbar.flash("Shell escape on for this project");
+    }
+  }
+
+  private async stopCompile(): Promise<void> {
+    await this.backend.cancelCompile().catch(() => undefined);
+  }
+
+  // ---------- files: rename, delete, duplicate ----------
+
+  private promptRename(): void {
+    const path = this.editor.activePath;
+    if (!this.project || !path) return;
+    this.palette.open(
+      {
+        placeholder: `Rename or move ${path}`,
+        heading: "New name (folders are created as needed)",
+        initialText: path,
+        onSubmitText: (to) => this.renameFile(path, to.replace(/^\/+/, "")),
+      },
+      () => this.editor.focus(),
+    );
+  }
+
+  private async renameFile(from: string, to: string): Promise<void> {
+    if (!this.project || !to || to === from) return;
+    await this.flush();
+    try {
+      await this.backend.renamePath(from, to);
+    } catch (e) {
+      showError(errorMessage(e));
+      return;
+    }
+    if (this.project.mainFile === from) {
+      this.project.mainFile = to;
+      this.project.settings.mainFile = to;
+    }
+    const wasOpen = this.editor.isOpen(from);
+    const tabIndex = this.tabs.indexOf(from);
+    if (wasOpen) {
+      const text = this.editor.text(from) ?? "";
+      this.editor.close(from);
+      this.editor.open(to, text);
+    }
+    if (tabIndex >= 0) this.tabs[tabIndex] = to;
+    await this.refreshFiles();
+    const updated = await this.rewriteReferences(from, to);
+    if (wasOpen) await this.openFile(to);
+    this.renderTabs();
+    this.changedSinceCommit.add(to);
+    this.topbar.flash(updated ? `Renamed · updated ${updated} reference${updated === 1 ? "" : "s"}` : "Renamed");
+    void this.compileNow();
+  }
+
+  /** Points \input, \includegraphics and friends at a renamed file. */
+  private async rewriteReferences(from: string, to: string): Promise<number> {
+    let total = 0;
+    for (const file of this.project?.files.filter((f) => /\.(tex|sty|cls)$/i.test(f)) ?? []) {
+      const open = this.editor.isOpen(file);
+      const text = open ? this.editor.text(file) : await this.backend.readFile(file).catch(() => null);
+      if (text == null) continue;
+      const result = updateReferences(text, from, to);
+      if (!result.count) continue;
+      total += result.count;
+      // An open file in a background tab changes without an editor update,
+      // so mark it for writing explicitly.
+      if (open) {
+        this.editor.replaceText(file, result.text);
+        this.dirty.add(file);
+      } else await this.backend.writeFile(file, result.text).catch((e) => showError(errorMessage(e)));
+      this.index.update(file, result.text);
+      this.changedSinceCommit.add(file);
+    }
+    await this.flush();
+    return total;
+  }
+
+  private promptDelete(): void {
+    if (!this.project) return;
+    const active = this.editor.activePath;
+    const files = this.project.files.filter((f) => f !== ".gitignore");
+    const ordered = active ? [active, ...files.filter((f) => f !== active)] : files;
+    this.palette.open(
+      {
+        placeholder: "Delete which file?",
+        items: ordered.map((f) => ({
+          label: f,
+          detail: f === active ? "open now" : undefined,
+          run: () => this.deleteFile(f),
+        })),
+      },
+      () => this.editor.focus(),
+    );
+  }
+
+  private async deleteFile(path: string): Promise<void> {
+    if (!this.project) return;
+    const isMain = path === this.project.mainFile;
+    const ok = await confirmDestructive(
+      `Delete ${basename(path)}?`,
+      `${path} will be removed from the project.${isMain ? " It is the main file, so choose another one to compile afterwards." : ""} The last saved version stays in history (Ctrl+G), so it can be restored.`,
+      "Delete",
+    );
+    if (!ok) return;
+    await this.save();
+    try {
+      await this.backend.deletePath(path);
+    } catch (e) {
+      showError(errorMessage(e));
+      return;
+    }
+    if (this.tabs.includes(path)) await this.closeTab(path);
+    this.dirty.delete(path);
+    await this.refreshFiles();
+    this.changedSinceCommit.add(path);
+    this.topbar.flash(`Deleted ${basename(path)}`);
+    if (isMain) this.setMainFile();
+    else void this.compileNow();
+  }
+
+  private promptDuplicate(): void {
+    const path = this.editor.activePath;
+    if (!path) return;
+    const dot = path.lastIndexOf(".");
+    const suggestion = dot > path.lastIndexOf("/") ? `${path.slice(0, dot)} copy${path.slice(dot)}` : `${path} copy`;
+    this.palette.open(
+      {
+        placeholder: `Duplicate ${path} as`,
+        initialText: suggestion,
+        onSubmitText: async (to) => {
+          if (!to || to === path) return;
+          await this.flush();
+          try {
+            await this.backend.copyPath(path, to);
+            await this.refreshFiles();
+            await this.openFile(to);
+          } catch (e) {
+            showError(errorMessage(e));
+          }
+        },
+      },
+      () => this.editor.focus(),
+    );
+  }
+
+  // ---------- getting files in and out ----------
+
+  /** Compiles first if there are unsaved edits, so the export is current. */
+  private async ensureFreshPdf(): Promise<boolean> {
+    if (this.dirty.size || this.compileTimer) await this.compileNow();
+    if (!this.viewer.pageCount) {
+      showError("There is no PDF yet. Fix the errors on the left, then export.");
+      return false;
+    }
+    if (this.pdfIsStale) {
+      return confirmDestructive(
+        "Export the last good PDF?",
+        "The document has errors right now, so the PDF is from the last compile that worked. It may not include your latest changes.",
+        "Export anyway",
+      );
+    }
+    return true;
+  }
+
+  private async exportPdf(again = false): Promise<void> {
+    if (!this.project || !(await this.ensureFreshPdf())) return;
+    const last = this.settings.exports?.[this.project.root];
+    if (again && last) {
+      await this.writeExport("pdf", last, true);
+      return;
+    }
+    const name = `${safeFileName(this.project.name)}.pdf`;
+    await this.browser.open({
+      title: "Export PDF",
+      startAt: last ? parentOf(last) : null,
+      pickFolderLabel: `Save ${name} here`,
+      pickFolder: (dir) => this.askExportName("pdf", dir, name),
+      pickFile: (path) => this.writeExport("pdf", path, false),
+      accept: /\.pdf$/i,
+    });
+  }
+
+  private async exportZip(): Promise<void> {
+    if (!this.project) return;
+    await this.flush();
+    const name = `${safeFileName(this.project.name)}.zip`;
+    await this.browser.open({
+      title: "Export project as .zip",
+      startAt: this.settings.exports?.[this.project.root] ? parentOf(this.settings.exports[this.project.root]) : null,
+      pickFolderLabel: `Save ${name} here`,
+      pickFolder: (dir) => this.askExportName("zip", dir, name),
+      pickFile: (path) => this.writeExport("zip", path, false),
+      accept: /\.zip$/i,
+    });
+  }
+
+  private askExportName(kind: "pdf" | "zip", dir: string, suggestion: string): void {
+    this.palette.open(
+      {
+        placeholder: "File name",
+        heading: `Save in ${tildify(dir)}`,
+        initialText: suggestion,
+        onSubmitText: (typed) => {
+          let name = safeFileName(typed || suggestion);
+          if (!name.toLowerCase().endsWith(`.${kind}`)) name += `.${kind}`;
+          return this.writeExport(kind, joinName(dir, name), false);
+        },
+      },
+      () => this.editor.focus(),
+    );
+  }
+
+  private async writeExport(kind: "pdf" | "zip", dest: string, overwrite: boolean): Promise<void> {
+    if (!this.project) return;
+    try {
+      const written = kind === "pdf" ? await this.backend.exportPdf(dest, overwrite) : await this.backend.exportZip(dest, overwrite);
+      if (kind === "pdf") {
+        this.settings.exports = { ...this.settings.exports, [this.project.root]: written };
+        this.saveSettings();
+      }
+      const places = await this.backend.listPlaces().catch(() => []);
+      const drive = places.find((p) => p.kind === "drive" && p.path && written.startsWith(`${p.path}/`));
+      this.topbar.flash(
+        drive ? `Saved ${basename(written)} to ${drive.label} · eject with Ctrl+K` : `Saved ${tildify(written)}`,
+        5000,
+      );
+    } catch (e) {
+      if (rawMessage(e).includes("EXISTS:")) {
+        const ok = await confirmDestructive(
+          `Replace ${basename(dest)}?`,
+          `${tildify(dest)} already exists. Replacing it overwrites that file.`,
+          "Replace",
+        );
+        if (ok) await this.writeExport(kind, dest, true);
+        return;
+      }
+      showError(errorMessage(e));
+    }
+  }
+
+  /** Where an imported file goes: images into the project's image folder. */
+  private importDestination(name: string): string {
+    if (!IMAGE_FILE.test(name)) return "";
+    const files = this.project?.files ?? [];
+    return IMAGE_DIRS.find((dir) => files.some((f) => f.startsWith(`${dir}/`))) ?? "";
+  }
+
+  private async importFiles(): Promise<void> {
+    if (!this.project) return;
+    await this.browser.open({
+      title: "Add files to the project",
+      startAt: this.settings.lastImportDir ?? null,
+      pickFile: async (path) => {
+        await this.addToProject([path], this.importDestination(basename(path)), parentOf(path));
+        return true;
+      },
+      pickWholeFolder: {
+        label: (name) => `Add the whole folder ${name}/`,
+        run: (dir) => this.addToProject([dir], "", parentOf(dir)),
+      },
+    });
+  }
+
+  private async addToProject(sources: string[], destDir: string, from: string): Promise<void> {
+    try {
+      const added = await this.backend.importFiles(sources, destDir);
+      this.settings.lastImportDir = from;
+      this.saveSettings();
+      await this.refreshFiles();
+      await Promise.all(
+        added.filter((f) => INDEXED_FILE.test(f)).map(async (f) => this.index.update(f, await this.backend.readFile(f).catch(() => ""))),
+      );
+      for (const f of added) this.changedSinceCommit.add(f);
+      this.topbar.flash(added.length === 1 ? `Added ${added[0]}` : `Added ${added.length} files`, 4000);
+    } catch (e) {
+      showError(errorMessage(e));
+    }
+  }
+
+  private async ejectDrive(): Promise<void> {
+    const drives = (await this.backend.listPlaces().catch(() => [])).filter((p) => p.kind === "drive" && p.path && p.device);
+    if (!drives.length) {
+      this.topbar.flash("No USB drive is open");
+      return;
+    }
+    this.palette.open(
+      {
+        placeholder: "Eject which drive?",
+        items: drives.map((d) => ({
+          label: d.label,
+          detail: d.size,
+          run: async () => {
+            try {
+              await this.backend.ejectDrive(d.device!);
+              this.topbar.flash(`${d.label} can be unplugged`, 4000);
+            } catch (e) {
+              showError(`Could not eject ${d.label}: ${errorMessage(e)}`);
+            }
+          },
+        })),
+      },
+      () => this.editor.focus(),
+    );
+  }
+
+  private importProject(): void {
+    void this.browser.open({
+      title: "Import a project (a folder or a .zip)",
+      accept: /\.(zip|tar|tgz|tar\.(gz|xz|bz2|zst))$/i,
+      pickFile: (path) => this.runImportProject(path),
+      pickWholeFolder: { label: (name) => `Import the folder ${name}/`, run: (dir) => this.runImportProject(dir) },
+    });
+  }
+
+  private async runImportProject(source: string): Promise<void> {
+    this.topbar.flash("Importing…", 60_000);
+    try {
+      const project = await this.backend.importProject(source);
+      await this.openProject(project.root);
+      this.topbar.flash(`Imported into ${tildify(project.root)}`, 4000);
+    } catch (e) {
+      this.topbar.flash("", 1);
+      showError(errorMessage(e));
+    }
+  }
+
+  private promptClone(): void {
+    this.palette.open({
+      placeholder: "Git address, e.g. https://github.com/you/thesis.git",
+      heading: "Clone a project (needs a network connection)",
+      onSubmitText: async (url) => {
+        if (!url) return;
+        this.topbar.flash("Cloning…", 120_000);
+        try {
+          const project = await this.backend.cloneProject(url);
+          await this.openProject(project.root);
+          this.topbar.flash(`Cloned into ${tildify(project.root)}`, 4000);
+        } catch (e) {
+          this.topbar.flash("", 1);
+          showError(errorMessage(e));
+        }
+      },
+    });
+  }
+
+  // ---------- the session: battery, Wi-Fi, brightness, volume, power ----------
+
+  private async pollSystem(): Promise<void> {
+    try {
+      this.system = await this.backend.systemStatus();
+    } catch {
+      return;
+    }
+    const battery = this.system.battery;
+    this.topbar.setBattery(battery);
+    if (!battery || battery.charging) {
+      this.batteryWarned = 0;
+      return;
+    }
+    // Warn once at 10% and again at 5%, and record a version at 5%: there
+    // is no desktop to warn otherwise, and a flat battery loses unsaved work.
+    if (battery.percent <= 5 && this.batteryWarned !== 5) {
+      this.batteryWarned = 5;
+      await this.autosave("Autosave (battery low)");
+      showError(`Battery at ${battery.percent}%. Your work is saved. Plug in now.`);
+    } else if (battery.percent <= 10 && this.batteryWarned === 0) {
+      this.batteryWarned = 10;
+      showError(`Battery at ${battery.percent}%. Plug in soon.`);
+    }
+  }
+
+  private async connectWifi(): Promise<void> {
+    if (this.system && !this.system.can.wifi) {
+      showError("Wi-Fi needs NetworkManager: sudo pacman -S networkmanager, then sudo systemctl enable --now NetworkManager.");
+      return;
+    }
+    this.topbar.flash("Looking for Wi-Fi networks…", 20_000);
+    let networks;
+    try {
+      networks = await this.backend.wifiScan();
+    } catch (e) {
+      this.topbar.flash("", 1);
+      showError(errorMessage(e));
+      return;
+    }
+    this.topbar.flash("", 1);
+    this.palette.open(
+      {
+        placeholder: networks.length ? "Connect to which network?" : "No networks found",
+        items: networks.map((n) => ({
+          label: n.ssid,
+          detail: `${n.connected ? "connected · " : ""}${n.secure ? "secured" : "open"} · ${n.signal}%`,
+          run: () => (n.connected ? undefined : this.joinWifi(n.ssid, n.secure)),
+        })),
+      },
+      () => this.editor.focus(),
+    );
+  }
+
+  private async joinWifi(ssid: string, secure: boolean, password: string | null = null): Promise<void> {
+    this.topbar.flash(`Connecting to ${ssid}…`, 45_000);
+    try {
+      await this.backend.wifiConnect(ssid, password);
+      this.topbar.flash(`Connected to ${ssid}`);
+      void this.pollSystem();
+    } catch (e) {
+      this.topbar.flash("", 1);
+      if (!secure) {
+        showError(errorMessage(e));
+        return;
+      }
+      if (password !== null) showError(errorMessage(e));
+      this.palette.open(
+        {
+          placeholder: `Password for ${ssid}`,
+          password: true,
+          onSubmitText: (typed) => (typed ? this.joinWifi(ssid, secure, typed) : undefined),
+        },
+        () => this.editor.focus(),
+      );
+    }
+  }
+
+  private async setWifi(enabled: boolean): Promise<void> {
+    try {
+      await this.backend.wifiSetEnabled(enabled);
+      this.topbar.flash(enabled ? "Wi-Fi on" : "Wi-Fi off");
+      void this.pollSystem();
+    } catch (e) {
+      showError(errorMessage(e));
+    }
+  }
+
+  private async brightness(step: number): Promise<void> {
+    try {
+      this.topbar.flash(`Brightness ${await this.backend.adjustBrightness(step)}%`);
+    } catch (e) {
+      showError(errorMessage(e));
+    }
+  }
+
+  private async volume(step: number): Promise<void> {
+    try {
+      const level = await this.backend.adjustVolume(step);
+      this.topbar.flash(level === "Muted" ? "Muted" : `Volume ${level}`);
+    } catch (e) {
+      showError(errorMessage(e));
+    }
+  }
+
+  private async power(action: PowerAction): Promise<void> {
+    if (action !== "suspend") {
+      const ok = await confirmDestructive(
+        action === "reboot" ? "Restart the computer?" : "Shut down the computer?",
+        "Your work is saved as a version first.",
+        action === "reboot" ? "Restart" : "Shut down",
+      );
+      if (!ok) return;
+    }
+    await this.autosave(action === "suspend" ? "Autosave" : "Autosave before shutdown");
+    try {
+      await this.backend.power(action);
+    } catch (e) {
+      showError(errorMessage(e));
+    }
   }
 
   // ---------- commands and keys ----------
@@ -669,7 +1292,23 @@ export class App {
         run: () => this.cycleTab(-1),
       },
       { id: "compile.now", title: "Compile now", key: "Ctrl+Enter", when: inProject, run: () => this.compileNow() },
+      { id: "compile.stop", title: "Stop compiling", key: "Ctrl+Shift+Enter", when: inProject, run: () => this.stopCompile() },
       { id: "compile.main", title: "Choose the main file to compile", when: inProject, run: () => this.setMainFile() },
+      { id: "compile.engine", title: "Compile with pdfLaTeX, XeLaTeX or LuaLaTeX", when: inProject, run: () => this.chooseEngine() },
+      {
+        id: "compile.shellEscape",
+        title: "Allow or forbid shell escape (minted) for this project",
+        when: inProject,
+        run: () => this.toggleShellEscape(),
+      },
+      { id: "file.rename", title: "Rename or move this file", key: "F2", when: inProject, run: () => this.promptRename() },
+      { id: "file.duplicate", title: "Duplicate this file", when: inProject, run: () => this.promptDuplicate() },
+      { id: "file.delete", title: "Delete a file", key: "Ctrl+Shift+Delete", when: inProject, run: () => this.promptDelete() },
+      { id: "file.import", title: "Add files to the project (images, .bib, from USB…)", key: "Ctrl+Shift+I", when: inProject, run: () => this.importFiles() },
+      { id: "export.pdf", title: "Export PDF", key: "Ctrl+E", when: inProject, run: () => this.exportPdf() },
+      { id: "export.again", title: "Export PDF again to the same place", key: "Ctrl+Shift+E", when: inProject, run: () => this.exportPdf(true) },
+      { id: "export.zip", title: "Export project as .zip (arXiv, journals, Overleaf)", when: inProject, run: () => this.exportZip() },
+      { id: "drive.eject", title: "Eject USB drive", run: () => this.ejectDrive() },
       { id: "problem.next", title: "Next error or warning", key: "F8", when: inProject, run: () => this.nextProblem(1) },
       {
         id: "problem.previous",
@@ -713,12 +1352,51 @@ export class App {
         title: "Quit Overleafy (log out of the session)",
         key: "Ctrl+Q",
         run: async () => {
-          await this.flush();
+          await this.autosave("Autosave");
           await this.backend.quit();
         },
       },
       { id: "project.new", title: "New project", when: () => !inProject(), run: () => this.promptNewProject() },
       { id: "project.openPath", title: "Open a folder", when: () => !inProject(), run: () => this.promptOpenPath() },
+      { id: "project.import", title: "Import a project (folder or .zip)", run: () => this.importProject() },
+      { id: "project.clone", title: "Clone a project from Git", run: () => this.promptClone() },
+      { id: "wifi.connect", title: "Wi-Fi: connect to a network", run: () => this.connectWifi() },
+      { id: "wifi.off", title: "Wi-Fi: turn off", when: () => !!this.system?.can.wifi, run: () => this.setWifi(false) },
+      { id: "wifi.on", title: "Wi-Fi: turn on", when: () => !!this.system?.can.wifi, run: () => this.setWifi(true) },
+      {
+        id: "brightness.up",
+        title: "Brightness up",
+        key: "Ctrl+F12",
+        altKeys: ["BrightnessUp", "MonBrightnessUp"],
+        when: () => !!this.system?.can.brightness,
+        run: () => this.brightness(10),
+      },
+      {
+        id: "brightness.down",
+        title: "Brightness down",
+        key: "Ctrl+F11",
+        altKeys: ["BrightnessDown", "MonBrightnessDown"],
+        when: () => !!this.system?.can.brightness,
+        run: () => this.brightness(-10),
+      },
+      {
+        id: "volume.up",
+        title: "Volume up",
+        key: "AudioVolumeUp",
+        when: () => !!this.system?.can.volume,
+        run: () => this.volume(5),
+      },
+      {
+        id: "volume.down",
+        title: "Volume down",
+        key: "AudioVolumeDown",
+        when: () => !!this.system?.can.volume,
+        run: () => this.volume(-5),
+      },
+      { id: "volume.mute", title: "Mute or unmute", key: "AudioVolumeMute", when: () => !!this.system?.can.volume, run: () => this.volume(0) },
+      { id: "power.suspend", title: "Suspend (sleep)", when: () => !!this.system?.can.power, run: () => this.power("suspend") },
+      { id: "power.reboot", title: "Restart the computer", when: () => !!this.system?.can.power, run: () => this.power("reboot") },
+      { id: "power.off", title: "Shut down the computer", when: () => !!this.system?.can.power, run: () => this.power("poweroff") },
     ];
     this.commands.add(...commands);
   }
@@ -736,6 +1414,16 @@ export class App {
       if (event.code === "KeyO") {
         event.preventDefault();
         this.promptOpenPath();
+        return;
+      }
+      if (event.code === "KeyI") {
+        event.preventDefault();
+        this.importProject();
+        return;
+      }
+      if (event.code === "KeyL") {
+        event.preventDefault();
+        this.promptClone();
         return;
       }
     }
