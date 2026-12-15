@@ -19,3 +19,4 @@ packaging/*.tar.gz
 .overleafy/
 .claude/worktrees/
 tests/ui/out/
+tests/arch/out-*/
