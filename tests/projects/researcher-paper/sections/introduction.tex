@@ -1,0 +1,8 @@
+\section{Introduction}
+\label{sec:intro}
+Federated learning trains a model across many clients without moving their
+data \citep{mcmahan2017}. Communication dominates its cost
+\citep{konecny2016,alistarh2017}, so compressing updates matters.
+Sketches \citep{charikar2002,cormode2005} summarise vectors in sublinear
+space; we apply them to gradients (\cref{alg:sketch} is our method, and
+\cref{fig:arch} its data flow).

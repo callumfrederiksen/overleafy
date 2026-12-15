@@ -1,0 +1,34 @@
+\documentclass[10pt,twocolumn,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage[colorlinks,allcolors=blue!50!black]{hyperref}
+\usepackage{cleveref}
+
+\title{Sparse Gradient Sketching for Federated Training}
+\author{R.~Searcher\thanks{Department of Computing.} \and C.~Olleague}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We propose a sketching scheme that cuts the upload cost of federated training
+by an order of magnitude while matching the accuracy of full gradients on
+three benchmarks \citep{mcmahan2017,konecny2016}.
+\end{abstract}
+
+\input{sections/introduction}
+\input{sections/method}
+\input{sections/experiments}
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+\end{document}

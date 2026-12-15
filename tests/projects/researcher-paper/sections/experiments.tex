@@ -1,0 +1,33 @@
+\section{Experiments}
+\label{sec:experiments}
+\Cref{fig:loss} shows training loss and \cref{fig:scaling} the upload cost
+as the model grows; \cref{tab:results} summarises accuracy.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/loss curve.png}
+  \caption{Training loss (file name with a space).}
+  \label{fig:loss}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/résumé-ü.png}
+  \caption{Upload cost (Unicode file name).}
+  \label{fig:scaling}
+\end{figure}
+
+\begin{table}[t]
+  \centering
+  \caption{Test accuracy (\%).}
+  \label{tab:results}
+  \begin{tabular}{lrrr}
+    \toprule
+    Method & CIFAR & FEMNIST & Shakespeare \\
+    \midrule
+    FedAvg \citep{mcmahan2017} & 81.2 & 84.0 & 56.1 \\
+    QSGD \citep{alistarh2017}  & 79.9 & 83.1 & 55.0 \\
+    Ours                       & 80.8 & 83.9 & 55.8 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
