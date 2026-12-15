@@ -27,7 +27,16 @@ describe.skipIf(!out)("e2e diagnostics", () => {
       const stem = path.basename(main, ".tex");
       const logPath = path.join(work, ".overleafy", "build", `${stem}.log`);
       const stdoutPath = path.join(work, ".overleafy", "build", "latexmk.stdout");
-      const log = existsSync(logPath) ? readFileSync(logPath, "latin1") : "";
+      // Like the Rust core: the log as UTF-8, or latexmk's output if the
+      // log is missing or not valid UTF-8.
+      let log = "";
+      if (existsSync(logPath)) {
+        try {
+          log = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(logPath));
+        } catch {
+          log = "";
+        }
+      }
       const stdout = existsSync(stdoutPath) ? readFileSync(stdoutPath, "utf8") : "";
       // The Rust core falls back to latexmk's output when there is no log.
       const diagnostics = parseLog(log || stdout, { mainFile: main });
