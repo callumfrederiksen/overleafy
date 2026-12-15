@@ -8,7 +8,11 @@
 # the container when the client dies, and a new compile waits until no
 # earlier container is left, as a real killed TeX would be gone.
 name="overleafy-ui-$$-$(date +%s)"
+start=$(date +%s)
 while [ -n "$(docker ps -q --filter label=overleafy-ui-test --filter label=overleafy-dir="$PWD")" ]; do sleep 0.2; done
+# Time spent waiting counts toward the app's compile limit: log it, so a
+# timeout in the tests can be told apart from a slow TeX run.
+mkdir -p .overleafy && echo "$(date +%T) waited $(( $(date +%s) - start ))s" >> .overleafy/shim-wait.log
 perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c \
   "while kill -0 $$ 2>/dev/null; do sleep 0.2; done; docker kill $name >/dev/null 2>&1" </dev/null >/dev/null 2>&1 &
 exec docker run --rm -i --platform linux/amd64 --name "$name" --label overleafy-ui-test --label overleafy-dir="$PWD" \
