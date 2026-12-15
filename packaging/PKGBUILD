@@ -15,6 +15,8 @@ depends=(
   # The session has no desktop: USB drives (udisks2), zip import/export
   # (libarchive's bsdtar), SSH keys for Git (openssh) and the brightness keys.
   'udisks2' 'libarchive' 'openssh' 'brightnessctl'
+  # Spell checking in British English, the default (others are optional).
+  'hunspell-en_gb'
   # TeX Live: everything needed to compile offline. texlive-meta (all of
   # TeX Live) is optional here; install.sh adds it unless OVERLEAFY_TEX=standard.
   'texlive-basic' 'texlive-bin' 'texlive-binextra' 'texlive-latex'
@@ -27,6 +29,10 @@ optdepends=(
   'texlive-meta: all of TeX Live (journal classes, every language)'
   'networkmanager: Wi-Fi from inside Overleafy (Ctrl+K, Wi-Fi)'
   'wireplumber: the volume keys'
+  'hunspell-en_us: American English spelling'
+  'hunspell-de: German spelling'
+  'hunspell-fr-comprehensive: French spelling'
+  'hunspell-es_es: Spanish spelling'
 )
 source=("overleafy-src.tar.gz")
 sha256sums=('SKIP')

@@ -45,6 +45,8 @@ const env = {
   OVERLEAFY_PROJECTS: projects,
   OVERLEAFY_FAKE_SYSTEM: "1",
   OVERLEAFY_FAKE_DRIVE: usb,
+  // A small dictionary of the words these journeys type, standing in for hunspell-en_gb.
+  OVERLEAFY_HUNSPELL_DIR: path.join(repo, "tests/ui/fixtures/hunspell"),
   OVERLEAFY_COMPILE_TIMEOUT: "25",
   XDG_CONFIG_HOME: path.join(home, ".config"),
   PATH: `${path.join(repo, "tests/ui/shims")}:${process.env.PATH}`,
@@ -281,6 +283,25 @@ try {
     if (existsSync(path.join(projects, "Lab report/old-notes.tex"))) throw new Error("still there");
     const log = execFileSync("git", ["log", "--all", "--format=%s", "--", "old-notes.tex"], { cwd: path.join(projects, "Lab report"), encoding: "utf8" });
     if (!log.trim()) throw new Error("never committed before delete");
+  });
+
+  await step("spelling: a typo is underlined and F7 offers the British fix", async () => {
+    await page.key("Ctrl+Tab");
+    await page.waitFor("document.querySelector('.tab[aria-selected=true]')?.textContent.includes('report.tex')");
+    await page.key("Ctrl+Home");
+    // Below \begin{document}: the preamble is not checked.
+    for (let i = 0; i < 12; i++) await page.key("ArrowDown");
+    await page.key("End");
+    await page.type("\nThe colur is right.");
+    await page.key("ArrowUp");
+    await page.waitFor("[...document.querySelectorAll('.cm-misspelt')].map(e => e.textContent).join() === 'colur'", 15000, "only colur underlined");
+    await page.key("Ctrl+Home");
+    await page.key("F7");
+    await page.waitFor("document.querySelector('.palette-heading')?.textContent.includes('colur')", 10000, "spelling palette");
+    await page.shot(path.join(out, "12-spelling.png"));
+    await choose("colour");
+    await page.waitFor("document.querySelector('.cm-content').textContent.includes('The colour is right.')", 5000, "fixed");
+    await page.waitFor("!document.querySelector('.cm-misspelt')", 5000, "underline gone");
   });
 
   await step("shutdown asks first and Escape cancels", async () => {

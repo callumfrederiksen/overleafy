@@ -70,7 +70,7 @@ has_systemd() { [[ -d /run/systemd/system ]]; }
 # ---------- packages ----------
 
 BASE=(base-devel git)
-RUNTIME=(webkit2gtk-4.1 gtk3 cage mesa udisks2 libarchive openssh brightnessctl)
+RUNTIME=(webkit2gtk-4.1 gtk3 cage mesa udisks2 libarchive openssh brightnessctl hunspell-en_gb)
 BUILD=(rust nodejs npm)
 TEX=(texlive-basic texlive-bin texlive-binextra texlive-latex texlive-latexrecommended
   texlive-latexextra texlive-fontsrecommended texlive-mathscience texlive-pictures
