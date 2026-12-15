@@ -315,10 +315,10 @@ try {
     await page.key("Ctrl+Shift+h");
     await page.waitFor("document.querySelector('.palette input')");
     await page.eval("document.querySelector('.palette input').select()");
-    await page.type("Intro");
+    await page.type("{Intro}");
     await page.key("Enter");
     await page.waitFor("document.querySelector('.palette input')?.placeholder.startsWith('Replace')", 5000, "replacement prompt");
-    await page.type("Opening");
+    await page.type("{Opening}");
     await page.key("Enter");
     await page.waitFor("document.querySelector('.modal')?.textContent.includes('Replace')", 10000, "confirm");
     await page.key("Tab");
@@ -327,6 +327,20 @@ try {
     await sleep(800);
     const intro = readFileSync(path.join(projects, "Lab report/chapters/01-intro.tex"), "utf8");
     if (!intro.includes("\\section{Opening}")) throw new Error(`chapter not rewritten: ${intro}`);
+  });
+
+  await step("outline jumps to a section; word count totals the document", async () => {
+    await page.key("Ctrl+End");
+    await page.key("Ctrl+Home");
+    await page.key("Ctrl+Shift+o");
+    await page.waitFor("[...document.querySelectorAll('.palette-item')].some(li => li.textContent.includes('Introduction'))", 10000, "outline lists the section");
+    await page.shot(path.join(out, "14-outline.png"));
+    await choose("Introduction");
+    await page.waitFor("document.querySelector('.cm-activeLine')?.textContent.includes('\\\\section{Introduction}')", 5000, "jumped to the section");
+    await page.key("Ctrl+Shift+c");
+    await page.waitFor("/\\d+ words in the document/.test(document.querySelector('.palette-heading')?.textContent ?? '')", 5000, "word count");
+    await page.shot(path.join(out, "15-wordcount.png"));
+    await page.key("Escape");
   });
 
   await step("shutdown asks first and Escape cancels", async () => {

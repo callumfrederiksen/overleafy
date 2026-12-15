@@ -997,9 +997,9 @@ async function compileOnce({ mainFile }, superseded, withFormat, force) {
   if (fresh) {
     // Keep a stable copy for the viewer and SyncTeX, so the next compile
     // can overwrite build/ while the UI is still reading this one.
-    await fs.copyFile(pdf, path.join(viewDir, `${name}.pdf`));
+    await copyAtomically(pdf, path.join(viewDir, `${name}.pdf`));
     const synctex = path.join(buildDir, `${name}.synctex.gz`);
-    if (existsSync(synctex)) await fs.copyFile(synctex, path.join(viewDir, `${name}.synctex.gz`));
+    if (existsSync(synctex)) await copyAtomically(synctex, path.join(viewDir, `${name}.synctex.gz`));
   }
   const output = exit.output ?? "";
   return {
@@ -1012,6 +1012,13 @@ async function compileOnce({ mainFile }, superseded, withFormat, force) {
       engine,
     },
   };
+}
+
+/** Copy then rename, so the viewer never reads a half-copied PDF (as in compile.rs). */
+async function copyAtomically(from, to) {
+  const tmp = `${to}.tmp`;
+  await fs.copyFile(from, tmp);
+  await fs.rename(tmp, to);
 }
 
 function viewPdfPath() {

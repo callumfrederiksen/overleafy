@@ -1,7 +1,16 @@
 #!/bin/sh
 # Runs latexmk from the overleafy-tex Docker image (Arch + TeX Live), so the UI
-# tests compile for real on a machine without TeX. The container is labelled
-# for cleanup, since killing this script does not stop it.
-exec docker run --rm -i --platform linux/amd64 --label overleafy-ui-test \
-  -e max_print_line -e error_line -e half_error_line \
+# tests compile for real on a machine without TeX.
+#
+# The app stops a compile by killing its process group, which on Arch stops
+# TeX at once. Killing the Docker client does not stop its container, so this
+# shim makes Docker behave like a process: a watcher outside the group kills
+# the container when the client dies, and a new compile waits until no
+# earlier container is left, as a real killed TeX would be gone.
+name="overleafy-ui-$$-$(date +%s)"
+while [ -n "$(docker ps -q --filter label=overleafy-ui-test --filter label=overleafy-dir="$PWD")" ]; do sleep 0.2; done
+perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c \
+  "while kill -0 $$ 2>/dev/null; do sleep 0.2; done; docker kill $name >/dev/null 2>&1" </dev/null >/dev/null 2>&1 &
+exec docker run --rm -i --platform linux/amd64 --name "$name" --label overleafy-ui-test --label overleafy-dir="$PWD" \
+  -e max_print_line -e error_line -e half_error_line -e TEXFORMATS \
   -v "$PWD:$PWD" -w "$PWD" overleafy-tex timeout 120 latexmk "$@"
