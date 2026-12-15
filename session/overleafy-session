@@ -13,13 +13,48 @@ export GDK_BACKEND=wayland
 # Blank windows on some GPUs and VMs otherwise; see src-tauri/src/main.rs.
 export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
 
-# Use the system keyboard layout (set with `localectl set-x11-keymap`),
-# since there is no desktop to configure it in.
+# Use the system keyboard layout, since there is no desktop to set it in.
+# An invalid layout makes the compositor drop the keyboard entirely, and
+# localectl prints "(unset)" or "n/a" when none is set, so every candidate
+# is checked with xkbcli before use. With no valid layout, none is set and
+# the keyboard works as US.
+valid_keymap() {
+  for part in "$1" "${2:-}"; do
+    case "$part" in *[!A-Za-z0-9_,-]*) return 1 ;; esac
+  done
+  [ -n "$1" ] || return 1
+  command -v xkbcli >/dev/null 2>&1 || return 0
+  if [ -n "${2:-}" ]; then
+    xkbcli compile-keymap --layout "$1" --variant "$2" >/dev/null 2>&1
+  else
+    xkbcli compile-keymap --layout "$1" >/dev/null 2>&1
+  fi
+}
+
 if [ -z "${XKB_DEFAULT_LAYOUT:-}" ] && command -v localectl >/dev/null 2>&1; then
-  layout=$(localectl status 2>/dev/null | sed -n 's/^ *X11 Layout: *//p')
-  variant=$(localectl status 2>/dev/null | sed -n 's/^ *X11 Variant: *//p')
-  [ -n "$layout" ] && export XKB_DEFAULT_LAYOUT="$layout"
-  [ -n "$variant" ] && export XKB_DEFAULT_VARIANT="$variant"
+  status=$(localectl status 2>/dev/null)
+  layout=$(printf '%s\n' "$status" | sed -n 's/^ *X11 Layout: *//p')
+  variant=$(printf '%s\n' "$status" | sed -n 's/^ *X11 Variant: *//p')
+  if valid_keymap "$layout" "$variant" && [ -n "$variant" ]; then
+    export XKB_DEFAULT_LAYOUT="$layout" XKB_DEFAULT_VARIANT="$variant"
+  elif valid_keymap "$layout"; then
+    export XKB_DEFAULT_LAYOUT="$layout"
+  else
+    # No X11 layout: fall back to the console keymap (set at install with
+    # `localectl set-keymap`), e.g. "uk" or "de-latin1".
+    console=$(printf '%s\n' "$status" | sed -n 's/^ *VC Keymap: *//p')
+    console=${console%%-*}
+    case "$console" in
+      uk) console=gb ;;
+      dvorak) console=us XKB_DEFAULT_VARIANT=dvorak ;;
+    esac
+    if valid_keymap "$console" "${XKB_DEFAULT_VARIANT:-}"; then
+      export XKB_DEFAULT_LAYOUT="$console"
+      [ -n "${XKB_DEFAULT_VARIANT:-}" ] && export XKB_DEFAULT_VARIANT
+    else
+      unset XKB_DEFAULT_VARIANT
+    fi
+  fi
 fi
 
 # -d: let the app draw no decorations; -s: allow Ctrl+Alt+F1..F12 to
