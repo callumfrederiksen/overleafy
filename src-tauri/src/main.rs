@@ -9,6 +9,7 @@ mod compile;
 mod error;
 mod files;
 mod git;
+mod preamble;
 mod project;
 mod synctex;
 mod system;

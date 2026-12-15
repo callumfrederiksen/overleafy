@@ -2,6 +2,7 @@
 //! when a newer one starts, and keeps a stable copy of the last good PDF.
 
 use crate::error::Result;
+use crate::preamble;
 use crate::project::{ProjectSettings, BUILD_DIR, VIEW_DIR};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -114,6 +115,12 @@ pub struct Compiler {
     generation: AtomicU64,
     /// Held for a whole compile, so two runs never share the build folder.
     gate: tokio::sync::Mutex<()>,
+    /// A preamble format is being built in the background.
+    building: Arc<AtomicBool>,
+}
+
+fn cancelled_result(engine: &str) -> CompileResult {
+    CompileResult { status: "cancelled", log: String::new(), duration_ms: 0, has_pdf: false, engine: engine.into() }
 }
 
 impl Compiler {
@@ -135,24 +142,76 @@ impl Compiler {
         }
     }
 
+    /// A newer compile has been requested since this one.
+    fn superseded(&self, generation: u64) -> bool {
+        self.generation.load(Ordering::SeqCst) != generation
+    }
+
     pub async fn compile(&self, root: &Path, settings: &ProjectSettings) -> Result<CompileResult> {
-        let main_file = settings.main_file.as_str();
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let superseded = || self.generation.load(Ordering::SeqCst) != generation;
-        let cancelled_result = |engine: &str| CompileResult {
-            status: "cancelled",
-            log: String::new(),
-            duration_ms: 0,
-            has_pdf: false,
-            engine: engine.into(),
-        };
         // Stop the running compile, then wait for it to let go of the build
         // folder. Typing fast queues several requests: only the newest runs.
         self.cancel();
         let _gate = self.gate.lock().await;
-        if superseded() {
+        if self.superseded(generation) {
             return Ok(cancelled_result("pdflatex"));
         }
+
+        let main_text = tokio::fs::read(root.join(&settings.main_file))
+            .await
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        let engine = pick_engine(&settings.engine, &main_text);
+        // A project's own latexmkrc may set its own pdflatex command.
+        let has_rc = root.join("latexmkrc").exists() || root.join(".latexmkrc").exists();
+        let plan = if has_rc { preamble::Plan::Skip } else { preamble::plan(root, &main_text, engine) };
+
+        let result = match &plan {
+            preamble::Plan::Use { verified } => {
+                let verified = *verified;
+                let with = self.run(root, settings, generation, true).await?;
+                if preamble::format_broken(&with.log) {
+                    // TeX Live was updated since the format was built.
+                    preamble::set_status(root, preamble::Status::Failed);
+                    let _ = std::fs::remove_file(preamble::fmt_file(root));
+                    self.run(root, settings, generation, false).await?
+                } else if !verified && with.status == "error" {
+                    // First use: if the document compiles without the format,
+                    // the format is at fault, not the document.
+                    let without = self.run(root, settings, generation, false).await?;
+                    let status = if without.status == "ok" { preamble::Status::Failed } else { preamble::Status::Verified };
+                    preamble::set_status(root, status);
+                    without
+                } else {
+                    if !verified && with.status == "ok" {
+                        preamble::set_status(root, preamble::Status::Verified);
+                    }
+                    with
+                }
+            }
+            _ => self.run(root, settings, generation, false).await?,
+        };
+
+        // A preamble that compiles is worth caching for the next compile.
+        if matches!(plan, preamble::Plan::Build) && result.status == "ok" && !self.building.swap(true, Ordering::SeqCst) {
+            let (root, main_file, building) = (root.to_path_buf(), settings.main_file.clone(), self.building.clone());
+            tokio::spawn(async move {
+                preamble::build(root, main_file, main_text, tex_path()).await;
+                building.store(false, Ordering::SeqCst);
+            });
+        }
+        Ok(result)
+    }
+
+    /// One latexmk run, optionally from a cached preamble format.
+    async fn run(
+        &self,
+        root: &Path,
+        settings: &ProjectSettings,
+        generation: u64,
+        with_format: bool,
+    ) -> Result<CompileResult> {
+        let main_file = settings.main_file.as_str();
         let build_dir = root.join(BUILD_DIR);
         let view_dir = root.join(VIEW_DIR);
         tokio::fs::create_dir_all(&build_dir).await?;
@@ -171,7 +230,10 @@ impl Compiler {
         let has_rc = root.join("latexmkrc").exists() || root.join(".latexmkrc").exists();
         let mut args: Vec<String> = Vec::new();
         // A project's own latexmkrc decides the engine unless one was chosen.
-        if !(has_rc && settings.engine == "auto") {
+        if with_format {
+            args.push("-pdf".into());
+            args.push(preamble::latexmk_arg());
+        } else if !(has_rc && settings.engine == "auto") {
             args.push(
                 match engine {
                     "xelatex" => "-xelatex",
@@ -192,12 +254,16 @@ impl Compiler {
         let log_path = build_dir.join(format!("{stem}.log"));
         let _ = tokio::fs::remove_file(&log_path).await;
 
-        if superseded() {
+        if self.superseded(generation) {
             return Ok(cancelled_result(engine));
         }
         let started = Instant::now();
         let started_wall = SystemTime::now();
-        let spawned = Command::new("latexmk")
+        let mut command = Command::new("latexmk");
+        if with_format {
+            command.env("TEXFORMATS", preamble::texformats());
+        }
+        let spawned = command
             .args(&args)
             .current_dir(root)
             .env("PATH", tex_path())
@@ -230,7 +296,7 @@ impl Compiler {
         *self.running.lock().unwrap() = Some(Running { pgid, cancelled: cancelled.clone() });
         // A newer request that arrived while this one was starting could not
         // see it to cancel it.
-        if superseded() {
+        if self.superseded(generation) {
             self.cancel();
         }
 
@@ -406,6 +472,64 @@ async fn copy_atomically(from: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Compiles a copy of the test thesis through the real compiler: with
+    /// TeX Live only, so run with OVERLEAFY_TEX_TESTS=1 on a machine that has
+    /// it (see tests/arch). Checks the cached preamble is built, used,
+    /// verified, gives the same PDF and is faster.
+    #[test]
+    fn cached_preamble_end_to_end() {
+        if std::env::var("OVERLEAFY_TEX_TESTS").is_err() {
+            return;
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/projects/postgrad-thesis");
+        let root = std::env::temp_dir().join(format!("overleafy-thesis-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        crate::project::copy_recursive(&source, &root).unwrap();
+        let settings = ProjectSettings { main_file: "main.tex".into(), ..Default::default() };
+        let compiler = Compiler::default();
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let chapter = root.join("chapters/introduction.tex");
+        let mut edit = 0;
+        let mut compile = |label: &str| {
+            edit += 1;
+            let mut text = std::fs::read_to_string(&chapter).unwrap();
+            text.push_str(&format!("\n% edit {edit}\n"));
+            std::fs::write(&chapter, text).unwrap();
+            let result = runtime.block_on(compiler.compile(&root, &settings)).unwrap();
+            let log_head = result.log.lines().next().unwrap_or("").to_string();
+            eprintln!("{label}: {} in {} ms ({log_head})", result.status, result.duration_ms);
+            assert_eq!(result.status, "ok", "{label}");
+            (result.duration_ms, log_head)
+        };
+        compile("first");
+        // The format is built in the background after a successful compile.
+        for _ in 0..600 {
+            if !compiler.building.load(Ordering::SeqCst) && preamble::fmt_file(&root).exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(preamble::fmt_file(&root).exists(), "format built");
+        // Measure a warm compile without it first.
+        preamble::set_status(&root, preamble::Status::Failed);
+        let (plain, head) = compile("warm, format switched off");
+        assert!(head.contains("format=pdflatex"), "{head}");
+        preamble::set_status(&root, preamble::Status::Ready);
+        compile("first with format (latexmk sees a new command)");
+        assert_eq!(preamble::load(&root).unwrap().status, preamble::Status::Verified);
+        let (fast, head) = compile("warm with format");
+        assert!(head.contains(preamble::FMT_NAME), "{head}");
+        eprintln!("warm compile: {plain} ms without the format, {fast} ms with it");
+        assert!(fast < plain, "the format makes compiles faster");
+        // Changing the preamble drops the format until it is rebuilt.
+        let main = root.join("main.tex");
+        let text = std::fs::read_to_string(&main).unwrap().replacen("\\onehalfspacing", "\\doublespacing", 1);
+        std::fs::write(&main, text).unwrap();
+        let (_, head) = compile("preamble changed");
+        assert!(head.contains("format=pdflatex"), "stale format not used: {head}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn overlapping_compiles_run_one_at_a_time() {

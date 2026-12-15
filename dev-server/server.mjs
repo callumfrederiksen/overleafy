@@ -11,7 +11,8 @@
  */
 import { spawn, execFile } from "node:child_process";
 import { createServer } from "node:http";
-import { promises as fs, existsSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { promises as fs, existsSync, realpathSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -684,13 +685,155 @@ async function compile(args) {
   await previous;
   try {
     if (generation !== compileGeneration) return { status: "cancelled", log: "", durationMs: 0, hasPdf: false, engine: "pdflatex" };
-    return await compileNow(args, () => generation !== compileGeneration);
+    const superseded = () => generation !== compileGeneration;
+    const root = requireRoot();
+    const main = args.mainFile || state.mainFile;
+    const mainText = await readLossy(path.join(root, main)).catch(() => "");
+    const engine = pickEngine(state.settings.engine, mainText);
+    const hasRc = existsSync(path.join(root, "latexmkrc")) || existsSync(path.join(root, ".latexmkrc"));
+    const plan = hasRc ? { kind: "skip" } : preamblePlan(root, mainText, engine);
+    let result;
+    if (plan.kind === "use") {
+      const withFormat = await compileNow(args, superseded, true);
+      if (formatBroken(withFormat.log)) {
+        // TeX Live was updated since the format was built.
+        setPreambleStatus(root, "failed");
+        await fs.rm(fmtFile(root), { force: true });
+        result = await compileNow(args, superseded, false);
+      } else if (!plan.verified && withFormat.status === "error") {
+        // First use: if the document compiles without the format, the format is at fault.
+        const without = await compileNow(args, superseded, false);
+        setPreambleStatus(root, without.status === "ok" ? "failed" : "verified");
+        result = without;
+      } else {
+        if (!plan.verified && withFormat.status === "ok") setPreambleStatus(root, "verified");
+        result = withFormat;
+      }
+    } else {
+      result = await compileNow(args, superseded, false);
+    }
+    // A preamble that compiles is worth caching for the next compile.
+    if (plan.kind === "build" && result.status === "ok" && !buildingFormat) {
+      buildingFormat = true;
+      buildPreamble(root, main, mainText).finally(() => (buildingFormat = false));
+    }
+    return result;
   } finally {
     release();
   }
 }
 
-async function compileNow({ mainFile }, superseded) {
+// ---------- cached preamble (mirrors src-tauri/src/preamble.rs) ----------
+
+const FMT_DIR = ".overleafy/fmt";
+const FMT_NAME = "overleafy-preamble";
+let buildingFormat = false;
+
+function preambleOf(text) {
+  let offset = 0;
+  for (const line of text.split(/(?<=\n)/)) {
+    const i = line.split("%")[0].indexOf("\\begin{document}");
+    if (i >= 0) return text.slice(0, offset + i);
+    offset += line.length;
+  }
+  return null;
+}
+
+function preambleKey(root, mainText, deps) {
+  const preamble = preambleOf(mainText);
+  if (preamble === null) return null;
+  const hash = createHash("sha256").update(preamble);
+  for (const dep of deps) {
+    hash.update(`\0${dep}\0`);
+    try {
+      hash.update(readFileSync(path.join(root, dep)));
+    } catch {
+      // A file that is gone hashes as empty.
+    }
+  }
+  return hash.digest("hex");
+}
+
+const fmtFile = (root) => path.join(root, FMT_DIR, `${FMT_NAME}.fmt`);
+
+function loadPreambleState(root) {
+  try {
+    return JSON.parse(readFileSync(path.join(root, FMT_DIR, "preamble.json"), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function savePreambleState(root, value) {
+  mkdirSync(path.join(root, FMT_DIR), { recursive: true });
+  writeFileSync(path.join(root, FMT_DIR, "preamble.json"), JSON.stringify(value, null, 2));
+}
+
+function setPreambleStatus(root, status) {
+  const current = loadPreambleState(root);
+  if (current) savePreambleState(root, { ...current, status });
+}
+
+function preamblePlan(root, mainText, engine) {
+  if (engine !== "pdflatex" || preambleOf(mainText) === null) return { kind: "skip" };
+  const saved = loadPreambleState(root) ?? { key: "", deps: [], status: "ready" };
+  if (preambleKey(root, mainText, saved.deps ?? []) !== saved.key) return { kind: "build" };
+  if (saved.status === "failed") return { kind: "skip" };
+  if (!existsSync(fmtFile(root))) return { kind: "build" };
+  return { kind: "use", verified: saved.status === "verified" };
+}
+
+function formatBroken(log) {
+  return log.includes("Fatal format file error") || log.includes("I can't find the format file");
+}
+
+async function buildPreamble(root, mainFile, mainText) {
+  const dir = path.join(root, FMT_DIR);
+  await fs.mkdir(dir, { recursive: true });
+  const ok = await new Promise((resolve) => {
+    const child = spawn(
+      "pdflatex",
+      ["-ini", "-recorder", "-interaction=nonstopmode", "-halt-on-error", `-jobname=${FMT_NAME}-new`, `-output-directory=${FMT_DIR}`, "&pdflatex", "mylatexformat.ltx", mainFile],
+      { cwd: root, env: { ...process.env, PATH: texPath() }, stdio: "ignore" },
+    );
+    const timer = setTimeout(() => child.kill("SIGKILL"), 120_000);
+    child.on("error", () => resolve(false));
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve(code === 0);
+    });
+  });
+  const fresh = path.join(dir, `${FMT_NAME}-new.fmt`);
+  const deps = ok && existsSync(fresh) ? projectInputs(root, path.join(dir, `${FMT_NAME}-new.fls`), mainFile) : [];
+  const key = preambleKey(root, mainText, deps) ?? "";
+  if (ok && existsSync(fresh)) {
+    await fs.rename(fresh, fmtFile(root));
+    savePreambleState(root, { key, deps, status: "ready" });
+  } else {
+    savePreambleState(root, { key, deps: [], status: "failed" });
+  }
+}
+
+function projectInputs(root, fls, mainFile) {
+  let text = "";
+  try {
+    text = readFileSync(fls, "utf8");
+  } catch {
+    return [];
+  }
+  const deps = new Set();
+  for (const line of text.split("\n")) {
+    if (!line.startsWith("INPUT ")) continue;
+    let p = line.slice(6);
+    if (p.startsWith(`${root}/`)) p = p.slice(root.length + 1);
+    else if (p.startsWith("/")) continue;
+    p = p.replace(/^\.\//, "");
+    if (p && p !== mainFile && !p.startsWith(".overleafy")) deps.add(p);
+  }
+  return [...deps].sort();
+}
+
+async function compileNow({ mainFile }, superseded, withFormat = false) {
   const root = requireRoot();
   const main = mainFile || state.mainFile;
   resolveInProject(main);
@@ -716,7 +859,9 @@ async function compileNow({ mainFile }, superseded) {
   const engine = pickEngine(state.settings.engine, await readLossy(path.join(root, main)).catch(() => ""));
   const hasRc = existsSync(path.join(root, "latexmkrc")) || existsSync(path.join(root, ".latexmkrc"));
   const args = [];
-  if (!(hasRc && state.settings.engine === "auto")) {
+  if (withFormat) {
+    args.push("-pdf", `-pdflatex=pdflatex -fmt=${FMT_NAME} %O %S`);
+  } else if (!(hasRc && state.settings.engine === "auto")) {
     args.push(engine === "xelatex" ? "-xelatex" : engine === "lualatex" ? "-lualatex" : "-pdf");
   }
   args.push("-synctex=1", "-interaction=nonstopmode", "-file-line-error");
@@ -731,7 +876,15 @@ async function compileNow({ mainFile }, superseded) {
       child = spawn("latexmk", args, {
         cwd: root,
         detached: true,
-        env: { ...process.env, PATH: texPath(), max_print_line: "10000", error_line: "254", half_error_line: "238" },
+        env: {
+          ...process.env,
+          PATH: texPath(),
+          max_print_line: "10000",
+          error_line: "254",
+          half_error_line: "238",
+          // The cached preamble is found by name, not path (see preamble.rs).
+          ...(withFormat ? { TEXFORMATS: `${FMT_DIR}:` } : {}),
+        },
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (error) {
