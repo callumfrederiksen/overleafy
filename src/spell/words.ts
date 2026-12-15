@@ -48,9 +48,19 @@ const ENV_ARGS: Record<string, number> = {
   wrapfigure: 2, multicols: 1, subfigure: 1, tcolorbox: 0,
 };
 
+const SECTIONING = new Set(["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph", "caption"]);
+
 const LETTER = /[A-Za-zÀ-ɏͰ-ϿЀ-ӿ]/;
 
-export function checkableWords(text: string): Word[] {
+export interface WordOptions {
+  /**
+   * For word counts: also numbers, acronyms and single letters, as a reader
+   * would count them. Spell checking leaves those out.
+   */
+  count?: boolean;
+}
+
+export function checkableWords(text: string, options: WordOptions = {}): Word[] {
   const words: Word[] = [];
   let i = bodyStart(text);
   const n = text.length;
@@ -145,6 +155,11 @@ export function checkableWords(text: string): Word[] {
         skipTo(delim);
         continue;
       }
+      // A short title for the contents repeats the heading: count it once.
+      if (options.count && SECTIONING.has(name)) {
+        skipOptionals();
+        continue;
+      }
       if (KEY_ARG.has(name)) {
         skipOptionals();
         skipSpaces();
@@ -165,15 +180,30 @@ export function checkableWords(text: string): Word[] {
       }
       continue;
     }
+    if (options.count && /[0-9]/.test(c)) {
+      const from = i;
+      while (i < n && /[0-9.,]/.test(text[i]) && /[0-9]/.test(text[i + (/[.,]/.test(text[i]) ? 1 : 0)] ?? "")) i++;
+      if (i === from) i++;
+      words.push({ from, to: i, word: text.slice(from, i) });
+      continue;
+    }
     if (LETTER.test(c)) {
       const from = i;
-      while (i < n && (LETTER.test(text[i]) || ((text[i] === "'" || text[i] === "’") && LETTER.test(text[i + 1] ?? "")))) i++;
+      // Counting, "well-known" and "5cm" are one word each, as readers count.
+      const joiner = (ch: string) => ch === "'" || ch === "’" || (options.count === true && ch === "-");
+      while (i < n && (LETTER.test(text[i]) || (joiner(text[i]) && LETTER.test(text[i + 1] ?? "")))) i++;
       const word = text.slice(from, i);
       const before = text[from - 1] ?? "";
       const after = text[i] ?? "";
       // Units after numbers (2nd, 5cm), parts of identifiers (x_1), acronyms
       // and single letters are not words to check.
-      if (
+      if (options.count) {
+        // Letters straight after a number (5cm, 2nd) belong to it.
+        if (/[0-9]/.test(text[from - 1] ?? "") && words.length && words[words.length - 1].to === from) {
+          const last = words[words.length - 1];
+          words[words.length - 1] = { from: last.from, to: i, word: text.slice(last.from, i) };
+        } else words.push({ from, to: i, word });
+      } else if (
         word.length > 1 &&
         !/[0-9_@]/.test(before) &&
         !/[0-9_@]/.test(after) &&

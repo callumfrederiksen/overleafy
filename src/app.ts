@@ -10,6 +10,7 @@ import { clearError, confirmDestructive, showError } from "./ui/feedback";
 import { SpellChecker, WorkerEngine } from "./spell/checker";
 import { misspellings } from "./editor/spelling";
 import { replaceAll, searchFiles } from "./latex/search";
+import { countWords, documentFiles, outline, wordCounts } from "./latex/outline";
 import { HistoryOverlay } from "./ui/history";
 import { Palette, type PaletteItem } from "./ui/palette";
 import { renderStart } from "./ui/start";
@@ -866,6 +867,52 @@ export class App {
   }
 
   /** Points \input, \includegraphics and friends at a renamed file. */
+  // ---------- outline and word count ----------
+
+  /** The document's .tex files in reading order, with their latest text. */
+  private documentTexts(): { path: string; text: string }[] {
+    if (!this.project) return [];
+    const read = (path: string) => this.editor.text(path) ?? this.index.text(path);
+    return documentFiles(this.project.mainFile, read).map((path) => ({ path, text: read(path)! }));
+  }
+
+  private showOutline(): void {
+    const headings = outline(this.documentTexts());
+    if (!headings.length) {
+      this.topbar.flash("No \\section or \\chapter yet");
+      return;
+    }
+    const top = Math.min(...headings.map((h) => h.level));
+    this.palette.open(
+      {
+        placeholder: "Go to section",
+        items: headings.map((h) => ({
+          label: `${"\u2003".repeat(h.level - top)}${h.title || "(untitled)"}`,
+          detail: `${h.path}:${h.line}`,
+          run: () => this.openFile(h.path, h.line),
+        })),
+      },
+      () => this.editor.focus(),
+    );
+  }
+
+  private showWordCount(): void {
+    const { total, parts } = wordCounts(this.documentTexts());
+    const selected = this.editor.selection();
+    const items = [
+      ...(selected ? [{ label: "Selection", detail: `${countWords(selected).toLocaleString("en-GB")} words`, run: () => undefined }] : []),
+      ...parts.map((p) => ({ label: p.title, detail: `${p.words.toLocaleString("en-GB")} words`, run: () => undefined })),
+    ];
+    this.palette.open(
+      {
+        placeholder: "Filter",
+        heading: `${total.toLocaleString("en-GB")} words in the document (text only: no commands, maths or comments)`,
+        items,
+      },
+      () => this.editor.focus(),
+    );
+  }
+
   // ---------- find and replace across files ----------
 
   /** Every searchable file's latest text: the editor's if open, else the index's. */
@@ -1619,6 +1666,8 @@ export class App {
         },
       },
       { id: "layout.split", title: "Layout: code and PDF side by side", run: () => this.applyLayout("split") },
+      { id: "outline", title: "Outline: go to section", key: "Ctrl+Shift+O", when: inProject, run: () => this.showOutline() },
+      { id: "wordcount", title: "Word count", key: "Ctrl+Shift+C", when: inProject, run: () => this.showWordCount() },
       { id: "find.files", title: "Find in all files", key: "Ctrl+Shift+F", when: inProject, run: () => this.findInFiles() },
       { id: "find.replace", title: "Replace in all files", key: "Ctrl+Shift+H", when: inProject, run: () => this.promptReplaceInFiles() },
       { id: "spell.next", title: "Spelling: next mistake", key: "F7", when: inProject, run: () => this.nextMisspelling() },

@@ -218,6 +218,12 @@ export class Editor {
     return text.includes("\n") ? "" : text;
   }
 
+  /** The whole selection in the active file (several lines allowed). */
+  selection(): string {
+    const { from, to } = this.view.state.selection.main;
+    return this.view.state.sliceDoc(from, to);
+  }
+
   /** The cursor offset in the active file. */
   cursorOffset(): number {
     return this.view.state.selection.main.head;
