@@ -19,19 +19,19 @@ python3 -I "$here/generate-edge-cases.py"
 rm -rf "$out/work"; mkdir -p "$out/work"
 
 cases=()
-while IFS=$'\t' read -r label source main edit pathmode expect; do
+while IFS=$'\t' read -r label source main edit pathmode expect prep; do
   [[ -z $label || $label == \#* ]] && continue
   [[ -n $filter && $label != *$filter* ]] && continue
   if [[ $source == generated/* ]]; then from="$out/$source"; else from="$tests/$source"; fi
   cp -R "$from" "$out/work/$label"
   rm -rf "$out/work/$label/.overleafy"
-  cases+=("$label $main $edit $pathmode $expect")
+  cases+=("$label $main $edit $pathmode $expect ${prep:-}")
 done < "$here/cases.tsv"
 
 script=""
 for c in "${cases[@]}"; do
-  read -r label main edit pathmode _ <<<"$c"
-  script+="bash /e2e/compile-case.sh '$label' '$main' '$edit' '$pathmode' '$limit'; "
+  read -r label main edit pathmode _ prep <<<"$c"
+  script+="bash /e2e/compile-case.sh '$label' '$main' '$edit' '$pathmode' '$limit' '${prep:-}'; "
 done
 
 docker run --rm --platform linux/amd64 \
@@ -41,7 +41,7 @@ docker run --rm --platform linux/amd64 \
 {
   printf 'label\texpect\tcold_code\tcold_s\twarm_code\twarm_s\tpdf\tpages\n'
   for c in "${cases[@]}"; do
-    read -r label _ _ _ expect <<<"$c"
+    read -r label _ _ _ expect _ <<<"$c"
     line=$(cat "$out/work/$label/.result" 2>/dev/null || echo "label=$label")
     get() { sed -nE "s/.*$1=([^ ]*).*/\1/p" <<<"$line"; }
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$expect" "$(get cold_code)" "$(get cold_s)" \

@@ -1,2 +1,6 @@
-# label	source (under tests/)	main file	file to edit for the warm run	PATH (session = login shell)	expected
+# label	source (under tests/)	main file	file to edit for the warm run	PATH (session = login shell)	expected	prep (optional)
 lab-report	projects/undergrad-lab-report	main.tex	main.tex	session	ok
+thesis	projects/postgrad-thesis	main.tex	chapters/results.tex	session	ok
+thesis-plain-path	projects/postgrad-thesis	main.tex	chapters/results.tex	plain	ok
+thesis-dirs	projects/postgrad-thesis	main.tex	chapters/results.tex	session	ok	mkdirs
+thesis-dirs-plain-path	projects/postgrad-thesis	main.tex	chapters/results.tex	plain	ok	mkdirs

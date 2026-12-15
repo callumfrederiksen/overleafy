@@ -3,13 +3,17 @@
 # Rust core does (src-tauri/src/compile.rs: same latexmk flags and env),
 # twice: cold, then warm after a one-line edit, like a user pausing typing.
 #
-#   compile-case.sh <label> <main-file> <edit-file|-> <path: session|plain> <timeout-s>
+#   compile-case.sh <label> <main-file> <edit-file|-> <path: session|plain> <timeout-s> [mkdirs]
+#
+# "mkdirs" pre-creates the project's subfolders inside the build folder, a
+# workaround for \include{dir/file} under -outdir, so the rest of a
+# project can still be tested while that bug is open.
 #
 # Reads /work/<label>, compiles a copy in /tmp (bind mounts from macOS are
 # slow enough to distort timings), and writes the log, PDF and a result
 # line back to /work/<label>/.result.
 set -uo pipefail
-label=$1 main=$2 edit=$3 pathmode=$4 limit=$5
+label=$1 main=$2 edit=$3 pathmode=$4 limit=$5 prep=${6:-}
 
 src=/work/$label
 dir=/tmp/w/$label
@@ -19,6 +23,10 @@ cd "$dir" || exit 1
 if [[ $pathmode == session ]]; then
   # What a login session gets from /etc/profile.d/perlbin.sh.
   export PATH="$PATH:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl"
+fi
+
+if [[ $prep == mkdirs ]]; then
+  find . -type d -not -path './.overleafy*' -not -path './.git*' -exec mkdir -p .overleafy/build/{} \;
 fi
 
 compile() {
