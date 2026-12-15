@@ -21,6 +21,11 @@ export interface PaletteOptions {
   password?: boolean;
   /** Backspace in an empty input, e.g. up one folder. */
   onBack?(): unknown;
+  /**
+   * Live results instead of fuzzy-filtering items, e.g. find in files: called
+   * with the typed text on every change, results shown in the order given.
+   */
+  search?(query: string): PaletteItem[];
 }
 
 const MAX_RESULTS = 60;
@@ -84,7 +89,7 @@ export class Palette {
       box.append(heading);
     }
     box.append(input);
-    if (options.items) box.append(list);
+    if (options.items || options.search) box.append(list);
     scrim.append(box);
     document.body.append(scrim);
     const anchor = this.anchor();
@@ -96,20 +101,28 @@ export class Palette {
     let selected = 0;
 
     const render = () => {
-      if (!options.items) return;
+      if (!options.items && !options.search) return;
       const query = input.value.trim();
-      const scored = options.items
-        .map((item) => ({ item, match: fuzzy(query, item.label) }))
-        .filter((x) => x.match !== null)
-        .sort((a, b) => (query ? b.match!.score - a.match!.score : 0))
-        .slice(0, MAX_RESULTS);
+      const scored = options.search
+        ? options.search(input.value).slice(0, MAX_RESULTS).map((item) => ({ item, match: { score: 0, positions: [] as number[] } }))
+        : options
+            .items!.map((item) => ({ item, match: fuzzy(query, item.label) }))
+            .filter((x) => x.match !== null)
+            .sort((a, b) => (query ? b.match!.score - a.match!.score : 0))
+            .slice(0, MAX_RESULTS);
       shown = scored.map((x) => x.item);
       selected = Math.min(selected, Math.max(shown.length - 1, 0));
       list.replaceChildren();
       if (!shown.length) {
         const empty = document.createElement("li");
         empty.className = "palette-empty";
-        empty.textContent = options.onSubmitText && query ? `Press Enter to use "${query}"` : "No matches";
+        empty.textContent = options.search
+          ? query
+            ? "No matches"
+            : "Type to search every file"
+          : options.onSubmitText && query
+            ? `Press Enter to use "${query}"`
+            : "No matches";
         list.append(empty);
         return;
       }
@@ -163,7 +176,7 @@ export class Palette {
         void back();
       } else if (event.key === "Enter") {
         event.preventDefault();
-        if (!options.items) {
+        if (!options.items && !options.search) {
           const text = input.value.trim();
           this.close();
           void options.onSubmitText?.(text);
