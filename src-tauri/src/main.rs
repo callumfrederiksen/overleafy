@@ -11,6 +11,7 @@ mod files;
 mod git;
 mod preamble;
 mod project;
+mod spell;
 mod synctex;
 mod system;
 mod text;
@@ -53,6 +54,8 @@ fn main() {
             commands::export_pdf,
             commands::export_zip,
             commands::save_text,
+            commands::dictionaries,
+            commands::dictionary,
             commands::compile,
             commands::cancel_compile,
             commands::read_pdf,

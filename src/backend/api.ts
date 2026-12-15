@@ -216,6 +216,10 @@ export interface Backend {
   gitSetRemote(url: string): Promise<void>;
   /** This computer's public SSH key, made on first use. */
   sshPublicKey(): Promise<string>;
+  /** Installed spelling dictionaries, e.g. ["en_GB", "en_US"]. */
+  dictionaries(): Promise<string[]>;
+  /** A Hunspell dictionary's files, for the spell checker. */
+  dictionary(lang: string): Promise<{ aff: string; dic: string }>;
   /** Writes a small text file anywhere (e.g. the SSH key to a USB stick). */
   saveText(dest: string, content: string, overwrite: boolean): Promise<string>;
 

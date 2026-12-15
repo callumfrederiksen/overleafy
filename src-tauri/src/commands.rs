@@ -290,6 +290,16 @@ pub fn export_pdf(state: State<'_, AppState>, dest: String, overwrite: bool) -> 
 }
 
 #[tauri::command]
+pub fn dictionaries() -> Vec<String> {
+    crate::spell::list()
+}
+
+#[tauri::command]
+pub fn dictionary(lang: String) -> Result<crate::spell::Dictionary> {
+    crate::spell::load(&lang)
+}
+
+#[tauri::command]
 pub fn save_text(dest: String, content: String, overwrite: bool) -> Result<String> {
     files::save_text(&dest, &content, overwrite)
 }

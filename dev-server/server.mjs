@@ -539,6 +539,44 @@ async function exportPdf({ dest, overwrite }) {
   return writeOut(dest, overwrite, (tmp) => fs.copyFile(pdf, tmp));
 }
 
+// ---------- spelling (mirrors src-tauri/src/spell.rs) ----------
+
+const dictDirs = () => [process.env.OVERLEAFY_HUNSPELL_DIR, "/usr/share/hunspell", "/usr/share/myspell/dicts"].filter(Boolean);
+const validLang = (lang) => typeof lang === "string" && /^[A-Za-z0-9_-]{1,31}$/.test(lang);
+
+async function dictionaries() {
+  const langs = new Set();
+  for (const dir of dictDirs()) {
+    for (const name of await fs.readdir(dir).catch(() => [])) {
+      const lang = name.endsWith(".dic") ? name.slice(0, -4) : null;
+      if (lang && validLang(lang) && existsSync(path.join(dir, `${lang}.aff`))) langs.add(lang);
+    }
+  }
+  return [...langs].sort();
+}
+
+async function dictionary({ lang }) {
+  if (!validLang(lang)) throw new HttpError(400, "Bad dictionary name");
+  for (const dir of dictDirs()) {
+    const aff = path.join(dir, `${lang}.aff`);
+    const dic = path.join(dir, `${lang}.dic`);
+    // Most dictionaries are UTF-8; a few older ones are Latin-1.
+    const read = async (f) => {
+      const bytes = await fs.readFile(f);
+      try {
+        return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        return bytes.toString("latin1");
+      }
+    };
+    if (existsSync(aff) && existsSync(dic)) return { aff: await read(aff), dic: await read(dic) };
+  }
+  const lower = lang.toLowerCase();
+  const base = lower.split("_")[0];
+  const pkg = base === "en" || base === "es" ? `hunspell-${lower}` : base === "fr" ? "hunspell-fr-comprehensive" : `hunspell-${base}`;
+  throw new HttpError(404, `No ${lang} dictionary is installed. Install it with: sudo pacman -S ${pkg}`);
+}
+
 async function saveText({ dest, content, overwrite }) {
   return writeOut(dest, overwrite, (tmp) => fs.writeFile(tmp, String(content)));
 }
@@ -1247,6 +1285,8 @@ const methods = {
   exportPdf,
   exportZip,
   saveText,
+  dictionaries,
+  dictionary,
   compile,
   cancelCompile: async () => {
     stopCompile();
