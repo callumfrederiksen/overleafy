@@ -1,0 +1,2 @@
+# label	source (under tests/)	main file	file to edit for the warm run	PATH (session = login shell)	expected
+lab-report	projects/undergrad-lab-report	main.tex	main.tex	session	ok
