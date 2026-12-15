@@ -160,6 +160,16 @@ button {
   white-space: nowrap;
 }
 
+.topbar-right > * {
+  flex-shrink: 0;
+}
+
+/* A long message shrinks, with an ellipsis, rather than run over the search. */
+.topbar-right > .session {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
 .session {
   display: flex;
   align-items: center;
@@ -171,6 +181,9 @@ button {
 
 .session-flash {
   color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .session:not([data-flash="true"]) .session-flash,

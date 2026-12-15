@@ -115,6 +115,7 @@ export class TopBar {
   /** A short confirmation in place of the clock, e.g. "Brightness 60%". */
   flash(text: string, ms = 2500): void {
     this.flashEl.textContent = text;
+    this.flashEl.title = text;
     this.sessionEl.dataset.flash = "true";
     window.clearTimeout(this.flashTimer);
     this.flashTimer = window.setTimeout(() => {
