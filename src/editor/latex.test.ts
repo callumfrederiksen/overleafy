@@ -42,3 +42,16 @@ describe("findEnvironmentMatch", () => {
     expect(findEnvironmentMatch(stateAt(doc.indexOf("x")))).toEqual([]);
   });
 });
+
+describe("snippets", () => {
+  it("are offered for a trigger alone on its line, never inside prose", async () => {
+    const { snippetsFor, SNIPPETS } = await import("./snippets");
+    expect(snippetsFor("  fi")?.snippets.map((s) => s.trigger)).toEqual(["fig"]);
+    expect(snippetsFor("eq")?.snippets.map((s) => s.trigger)).toEqual(["eq", "eqn"]);
+    expect(snippetsFor("The fig")).toBeNull();
+    expect(snippetsFor("f")).toBeNull();
+    expect(snippetsFor("zz")).toBeNull();
+    // Every template is valid for CodeMirror: balanced ${...} fields.
+    for (const s of SNIPPETS) expect(s.template.split("${").length - 1).toBe((s.template.match(/\$\{[^}]*\}/g) ?? []).length);
+  });
+});

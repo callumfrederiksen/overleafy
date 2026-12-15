@@ -343,6 +343,29 @@ try {
     await page.key("Escape");
   });
 
+  await step("snippets: fig on its own line becomes a figure; Tab fills the fields", async () => {
+    // The chapter is no longer \input, so a half-written figure does not
+    // break the compile for later steps.
+    await page.key("Ctrl+p");
+    await choose("01-intro.tex");
+    await page.waitFor("document.querySelector('.tab[aria-selected=true]')?.textContent.includes('01-intro.tex')");
+    await page.key("Ctrl+End");
+    await page.type("\nfig");
+    await page.waitFor("document.querySelector('.cm-tooltip-autocomplete')?.textContent.includes('Figure with caption')", 5000, "snippet offered");
+    await page.shot(path.join(out, "16-snippet.png"));
+    await page.key("Enter");
+    await page.type("figures/plot.png");
+    await page.key("Tab");
+    await page.type("Results");
+    await page.key("Tab");
+    await page.type("results");
+    await page.waitFor(
+      "(t => t.includes('\\\\includegraphics[width=0.8\\\\linewidth]{figures/plot.png}') && t.includes('\\\\caption{Results}') && t.includes('\\\\label{fig:results}'))(document.querySelector('.cm-content').innerText)",
+      5000,
+      "fields filled",
+    );
+  });
+
   await step("shutdown asks first and Escape cancels", async () => {
     await page.key("Ctrl+k");
     await choose("Shut down");

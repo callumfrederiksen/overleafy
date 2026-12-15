@@ -1,4 +1,4 @@
-import { closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
+import { closeBrackets, closeBracketsKeymap, completionKeymap, snippet } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
@@ -222,6 +222,13 @@ export class Editor {
   selection(): string {
     const { from, to } = this.view.state.selection.main;
     return this.view.state.sliceDoc(from, to);
+  }
+
+  /** Inserts a snippet (CodeMirror template syntax) at the cursor; Tab moves through its fields. */
+  insertSnippet(template: string): void {
+    const { from, to } = this.view.state.selection.main;
+    snippet(template)(this.view, null, from, to);
+    this.view.focus();
   }
 
   /** The cursor offset in the active file. */

@@ -10,6 +10,7 @@ import { clearError, confirmDestructive, showError } from "./ui/feedback";
 import { SpellChecker, WorkerEngine } from "./spell/checker";
 import { misspellings } from "./editor/spelling";
 import { replaceAll, searchFiles } from "./latex/search";
+import { SNIPPETS } from "./editor/snippets";
 import { countWords, documentFiles, outline, wordCounts } from "./latex/outline";
 import { HistoryOverlay } from "./ui/history";
 import { Palette, type PaletteItem } from "./ui/palette";
@@ -1666,6 +1667,20 @@ export class App {
         },
       },
       { id: "layout.split", title: "Layout: code and PDF side by side", run: () => this.applyLayout("split") },
+      {
+        id: "snippet.insert",
+        title: "Insert snippet (figure, table, equation…)",
+        key: "Ctrl+Shift+J",
+        when: inProject,
+        run: () =>
+          this.palette.open(
+            {
+              placeholder: "Insert snippet · or type its name alone on a line, e.g. fig",
+              items: SNIPPETS.map((s) => ({ label: s.title, detail: s.trigger, run: () => this.editor.insertSnippet(s.template) })),
+            },
+            () => this.editor.focus(),
+          ),
+      },
       { id: "outline", title: "Outline: go to section", key: "Ctrl+Shift+O", when: inProject, run: () => this.showOutline() },
       { id: "wordcount", title: "Word count", key: "Ctrl+Shift+C", when: inProject, run: () => this.showWordCount() },
       { id: "find.files", title: "Find in all files", key: "Ctrl+Shift+F", when: inProject, run: () => this.findInFiles() },

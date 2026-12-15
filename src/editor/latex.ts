@@ -10,6 +10,7 @@ import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { type EditorState, type Extension, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { COMMANDS, ENVIRONMENTS } from "../latex/vocabulary";
+import { snippetsFor } from "./snippets";
 
 /** What completion knows about the project beyond the built-in vocabulary. */
 export interface ProjectIndex {
@@ -141,6 +142,16 @@ function latexCompletions(index: ProjectIndex) {
           return { label: text, type: "text", apply: plainWithClosingBrace(`${text}}`) };
         }),
         validFor: /^[^}\s]*$/,
+      };
+    }
+
+    // A snippet trigger alone on its line: fig, tab, eq, item, frame...
+    const snippets = snippetsFor(before);
+    if (snippets) {
+      return {
+        from: context.pos - snippets.word.length,
+        options: snippets.snippets.map((s) => ({ label: s.trigger, detail: s.title, type: "text", apply: snippet(s.template) })),
+        validFor: /^[a-z]*$/,
       };
     }
 
