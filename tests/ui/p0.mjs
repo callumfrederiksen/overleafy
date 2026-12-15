@@ -60,15 +60,14 @@ async function step(name, fn) {
   // UPTO=n runs only the first n steps (for debugging one journey).
   if (process.env.UPTO && results.length >= Number(process.env.UPTO)) return;
   const started = Date.now();
+  await page?.eval("window.__errorsShown?.splice(0)").catch(() => {});
   try {
     await fn();
     results.push({ name, ok: true, ms: Date.now() - started });
     console.log(`ok   ${name}`);
   } catch (error) {
     results.push({ name, ok: false, error: error.message });
-    const shown = await page
-      ?.eval("[...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')")
-      .catch(() => "");
+    const shown = await page?.eval("(window.__errorsShown ?? []).splice(0).join(' | ')").catch(() => "");
     console.log(`FAIL ${name}: ${error.message}${shown ? `\n     on screen: ${shown}` : ""}`);
     await page?.shot(path.join(out, `fail-${results.length}.png`)).catch(() => {});
     // Close whatever was left open, so one failure does not fail every later step.
@@ -99,6 +98,12 @@ async function waitCompiled(timeout = 90000) {
 
 try {
   page = await launch(`http://127.0.0.1:${uiPort}/`);
+  // Every error message the app shows, for failure reports (toasts fade).
+  await page.eval(`window.__errorsShown = [];
+    new MutationObserver(() => {
+      const t = document.querySelector('.toast')?.textContent;
+      if (t && window.__errorsShown.at(-1) !== t) window.__errorsShown.push(t);
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });`);
 
   await step("start screen shows the clock, battery and import options", async () => {
     await page.waitFor("document.querySelector('.start')");

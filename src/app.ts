@@ -494,6 +494,8 @@ export class App {
     } else if (result.status === "error" || errors) {
       state = "error";
       text = errors ? `${errors} error${errors === 1 ? "" : "s"}` : "Compile failed";
+      // Failed with nothing to point at: say what the tools said.
+      if (!errors) showError(`The compile failed without a LaTeX error. ${lastWords(result.log)}`);
     } else if (warnings) {
       text += ` · ${warnings} warning${warnings === 1 ? "" : "s"}`;
     }
@@ -1510,4 +1512,14 @@ export class App {
     }
     this.commands.handleKey(event);
   }
+}
+
+/** The last few meaningful lines of a compile log, for failures with no TeX error. */
+export function lastWords(log: string): string {
+  const lines = log
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !/^(Latexmk: (Sometimes|All targets|Nothing to do)|-{5,}|\(see the transcript|Here is how much|Transcript written)/.test(l));
+  const tail = lines.slice(-3).join(" ").slice(-300);
+  return tail ? `It said: ${tail}` : "There was no output.";
 }

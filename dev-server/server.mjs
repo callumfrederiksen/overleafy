@@ -930,6 +930,8 @@ async function compileNow({ mainFile }, superseded, withFormat = false) {
   }
 
   const name = stem(main);
+  // latexmk's own output, for failures the TeX log does not explain.
+  await fs.writeFile(path.join(buildDir, "latexmk.stdout"), exit.output ?? "").catch(() => {});
   const log = await fs
     .readFile(path.join(buildDir, `${name}.log`))
     .then((b) => new TextDecoder().decode(b))
