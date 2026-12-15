@@ -833,7 +833,16 @@ function projectInputs(root, fls, mainFile) {
   return [...deps].sort();
 }
 
-async function compileNow({ mainFile }, superseded, withFormat = false) {
+/** One compile; reruns with -g when latexmk only repeats an old error. */
+async function compileNow(args, superseded, withFormat = false) {
+  const result = await compileOnce(args, superseded, withFormat, false);
+  // latexmk remembers that an interrupted run "gave an error" and, with no
+  // file changed since, repeats that instead of compiling.
+  if (!result.stale) return result.value;
+  return (await compileOnce(args, superseded, withFormat, true)).value;
+}
+
+async function compileOnce({ mainFile }, superseded, withFormat, force) {
   const root = requireRoot();
   const main = mainFile || state.mainFile;
   resolveInProject(main);
@@ -866,10 +875,11 @@ async function compileNow({ mainFile }, superseded, withFormat = false) {
   }
   args.push("-synctex=1", "-interaction=nonstopmode", "-file-line-error");
   if (state.settings.shellEscape) args.push("-shell-escape");
+  if (force) args.push("-g");
   args.push(`-outdir=${BUILD_DIR}`, main);
 
   const job = { cancelled: false, timedOut: false, child: null };
-  if (superseded()) return { status: "cancelled", log: "", durationMs: 0, hasPdf: false, engine };
+  if (superseded()) return { value: { status: "cancelled", log: "", durationMs: 0, hasPdf: false, engine } };
   const exit = await new Promise((resolve) => {
     let child;
     try {
@@ -918,15 +928,15 @@ async function compileNow({ mainFile }, superseded, withFormat = false) {
   if (state.compile === job) state.compile = null;
 
   const durationMs = Date.now() - started;
-  if (job.cancelled) return { status: "cancelled", log: "", durationMs, hasPdf: false, engine };
+  if (job.cancelled) return { value: { status: "cancelled", log: "", durationMs, hasPdf: false, engine } };
   if (exit.error?.code === "ENOENT") {
-    return {
+    return { value: {
       status: "error",
       log: "! latexmk was not found. Install TeX Live: sudo pacman -S texlive-basic texlive-latex texlive-binextra\n",
       durationMs,
       hasPdf: existsSync(path.join(viewDir, `${stem(main)}.pdf`)),
       engine,
-    };
+    } };
   }
 
   const name = stem(main);
@@ -942,7 +952,7 @@ async function compileNow({ mainFile }, superseded, withFormat = false) {
     fullLog += bibliographyNotes(await fs.readFile(blg, "utf8").catch(() => ""));
   }
   if (job.timedOut) {
-    return { status: "timeout", log: fullLog, durationMs, hasPdf: existsSync(path.join(viewDir, `${name}.pdf`)), engine };
+    return { value: { status: "timeout", log: fullLog, durationMs, hasPdf: existsSync(path.join(viewDir, `${name}.pdf`)), engine } };
   }
   const pdf = path.join(buildDir, `${name}.pdf`);
   const fresh = existsSync(pdf) && (await fs.stat(pdf)).mtimeMs >= started - 1000;
@@ -953,12 +963,16 @@ async function compileNow({ mainFile }, superseded, withFormat = false) {
     const synctex = path.join(buildDir, `${name}.synctex.gz`);
     if (existsSync(synctex)) await fs.copyFile(synctex, path.join(viewDir, `${name}.synctex.gz`));
   }
+  const output = exit.output ?? "";
   return {
-    status: exit.code === 0 ? "ok" : "error",
-    log: fullLog,
-    durationMs,
-    hasPdf: existsSync(path.join(viewDir, `${name}.pdf`)),
-    engine,
+    stale: exit.code !== 0 && output.includes("gave an error in previous invocation") && output.includes("Nothing to do"),
+    value: {
+      status: exit.code === 0 ? "ok" : "error",
+      log: fullLog,
+      durationMs,
+      hasPdf: existsSync(path.join(viewDir, `${name}.pdf`)),
+      engine,
+    },
   };
 }
 

@@ -203,14 +203,27 @@ impl Compiler {
         Ok(result)
     }
 
-    /// One latexmk run, optionally from a cached preamble format.
-    async fn run(
+    /// One compile, optionally from a cached preamble format.
+    async fn run(&self, root: &Path, settings: &ProjectSettings, generation: u64, with_format: bool) -> Result<CompileResult> {
+        let (result, stale) = self.run_once(root, settings, generation, with_format, false).await?;
+        if !stale {
+            return Ok(result);
+        }
+        // latexmk remembers that an interrupted run "gave an error" and,
+        // with no file changed since, repeats that instead of compiling.
+        Ok(self.run_once(root, settings, generation, with_format, true).await?.0)
+    }
+
+    /// One latexmk run. `force` makes latexmk run TeX even if it thinks
+    /// nothing changed. Also says whether latexmk only repeated an old error.
+    async fn run_once(
         &self,
         root: &Path,
         settings: &ProjectSettings,
         generation: u64,
         with_format: bool,
-    ) -> Result<CompileResult> {
+        force: bool,
+    ) -> Result<(CompileResult, bool)> {
         let main_file = settings.main_file.as_str();
         let build_dir = root.join(BUILD_DIR);
         let view_dir = root.join(VIEW_DIR);
@@ -247,6 +260,9 @@ impl Compiler {
         if settings.shell_escape {
             args.push("-shell-escape".into());
         }
+        if force {
+            args.push("-g".into());
+        }
         args.push(format!("-outdir={BUILD_DIR}"));
         args.push(main_file.into());
 
@@ -255,7 +271,7 @@ impl Compiler {
         let _ = tokio::fs::remove_file(&log_path).await;
 
         if self.superseded(generation) {
-            return Ok(cancelled_result(engine));
+            return Ok((cancelled_result(engine), false));
         }
         let started = Instant::now();
         let started_wall = SystemTime::now();
@@ -280,13 +296,13 @@ impl Compiler {
         let child = match spawned {
             Ok(child) => child,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(CompileResult {
+                return Ok((CompileResult {
                     status: "error",
                     log: "! latexmk was not found. Install TeX Live: sudo pacman -S texlive-basic texlive-latex texlive-binextra\n".into(),
                     duration_ms: elapsed_ms(started),
                     has_pdf: view_pdf.exists(),
                     engine: engine.into(),
-                });
+                }, false));
             }
             Err(error) => return Err(error.into()),
         };
@@ -319,13 +335,13 @@ impl Compiler {
         }
         let duration_ms = elapsed_ms(started);
         if cancelled.load(Ordering::SeqCst) {
-            return Ok(CompileResult {
+            return Ok((CompileResult {
                 status: "cancelled",
                 log: String::new(),
                 duration_ms,
                 has_pdf: false,
                 engine: engine.into(),
-            });
+            }, false));
         }
 
         // TeX logs are not always UTF-8 (Latin-1 input files echo into them).
@@ -348,13 +364,13 @@ impl Compiler {
             }
         }
         let Some(output) = output else {
-            return Ok(CompileResult {
+            return Ok((CompileResult {
                 status: "timeout",
                 log,
                 duration_ms,
                 has_pdf: view_pdf.exists(),
                 engine: engine.into(),
-            });
+            }, false));
         };
 
         let built_pdf = build_dir.join(format!("{stem}.pdf"));
@@ -368,14 +384,24 @@ impl Compiler {
             }
         }
 
-        Ok(CompileResult {
-            status: if output.status.success() { "ok" } else { "error" },
-            log,
-            duration_ms,
-            has_pdf: view_pdf.exists(),
-            engine: engine.into(),
-        })
+        let stale = !output.status.success() && is_stale_error(&latexmk_output);
+        Ok((
+            CompileResult {
+                status: if output.status.success() { "ok" } else { "error" },
+                log,
+                duration_ms,
+                has_pdf: view_pdf.exists(),
+                engine: engine.into(),
+            },
+            stale,
+        ))
     }
+}
+
+/// latexmk did not run TeX ("Nothing to do") but failed because an earlier,
+/// interrupted run had failed.
+fn is_stale_error(latexmk_output: &str) -> bool {
+    latexmk_output.contains("gave an error in previous invocation") && latexmk_output.contains("Nothing to do")
 }
 
 /// Creates every project folder (except hidden ones) inside the build folder.
@@ -473,6 +499,36 @@ async fn copy_atomically(from: &Path, to: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    /// Stop part-way, then compile again with nothing changed: latexmk must
+    /// not just repeat "pdflatex gave an error". With TeX Live only.
+    #[test]
+    fn compiles_again_after_a_stopped_compile() {
+        if std::env::var("OVERLEAFY_TEX_TESTS").is_err() {
+            return;
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/projects/postgrad-thesis");
+        let root = std::env::temp_dir().join(format!("overleafy-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        crate::project::copy_recursive(&source, &root).unwrap();
+        let settings = ProjectSettings { main_file: "main.tex".into(), ..Default::default() };
+        let compiler = Arc::new(Compiler::default());
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            assert_eq!(compiler.compile(&root, &settings).await.unwrap().status, "ok");
+            let chapter = root.join("chapters/introduction.tex");
+            let text = std::fs::read_to_string(&chapter).unwrap();
+            std::fs::write(&chapter, format!("{text}\n% edited\n")).unwrap();
+            let first = { let (c, r, s) = (compiler.clone(), root.clone(), settings.clone()); tokio::spawn(async move { c.compile(&r, &s).await }) };
+            // Long enough for TeX to be running, not long enough to finish.
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            compiler.stop();
+            assert_eq!(first.await.unwrap().unwrap().status, "cancelled");
+            let again = compiler.compile(&root, &settings).await.unwrap();
+            assert_eq!(again.status, "ok", "{}", &again.log[again.log.len().saturating_sub(600)..]);
+        });
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// Compiles a copy of the test thesis through the real compiler: with
     /// TeX Live only, so run with OVERLEAFY_TEX_TESTS=1 on a machine that has
     /// it (see tests/arch). Checks the cached preamble is built, used,
@@ -543,6 +599,13 @@ mod tests {
         assert_eq!(first.unwrap().status, "cancelled");
         assert_ne!(second.unwrap().status, "cancelled");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn spots_a_repeated_old_error() {
+        let out = "Latexmk: Nothing to do for 'main.tex'.\nCollected error summary:\n  pdflatex: gave an error in previous invocation of latexmk.\n";
+        assert!(is_stale_error(out));
+        assert!(!is_stale_error("Latexmk: Errors, so I did not complete making targets"));
     }
 
     #[test]
