@@ -26,10 +26,25 @@ export function httpBackend(base = "/api"): Backend {
     listProjects: () => call("listProjects"),
     openProject: (root) => call("openProject", { root }),
     createProject: (name) => call("createProject", { name }),
+    setProjectSettings: (settings) => call("setProjectSettings", { settings }),
+    importProject: (source) => call("importProject", { source }),
+    cloneProject: (url) => call("cloneProject", { url }),
     listFiles: () => call("listFiles"),
     readFile: (path) => call("readFile", { path }),
     writeFile: (path, content) => call("writeFile", { path, content }),
+    convertToUtf8: (path) => call("convertToUtf8", { path }),
+    renamePath: (from, to) => call("renamePath", { from, to }),
+    deletePath: (path) => call("deletePath", { path }),
+    copyPath: (from, to) => call("copyPath", { from, to }),
+    listPlaces: () => call("listPlaces"),
+    mountDrive: (device) => call("mountDrive", { device }),
+    ejectDrive: (device) => call("ejectDrive", { device }),
+    listDir: (path) => call("listDir", { path }),
+    importFiles: (sources, destDir) => call("importFiles", { sources, destDir }),
+    exportPdf: (dest, overwrite) => call("exportPdf", { dest, overwrite }),
+    exportZip: (dest, overwrite) => call("exportZip", { dest, overwrite }),
     compile: (mainFile) => call("compile", { mainFile }),
+    cancelCompile: () => call("cancelCompile"),
     readPdf: async () => {
       const res = await fetch(`${base}/pdf?t=${Date.now()}`);
       if (!res.ok) throw new Error("No PDF yet");
@@ -44,5 +59,12 @@ export function httpBackend(base = "/api"): Backend {
     gitRestore: (hash) => call("gitRestore", { hash }),
     gitPush: () => call("gitPush"),
     gitPull: () => call("gitPull"),
+    systemStatus: () => call("systemStatus"),
+    wifiScan: () => call("wifiScan"),
+    wifiConnect: (ssid, password) => call("wifiConnect", { ssid, password }),
+    wifiSetEnabled: (enabled) => call("wifiSetEnabled", { enabled }),
+    adjustBrightness: (step) => call("adjustBrightness", { step }),
+    adjustVolume: (step) => call("adjustVolume", { step }),
+    power: (action) => call("power", { action }),
   };
 }
