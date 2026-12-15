@@ -1,0 +1,4 @@
+# Keep the encoding and line-ending cases byte-exact.
+crlf/** -text
+latin1/** -text
+bom-only/** -text
