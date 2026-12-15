@@ -1,0 +1,43 @@
+% !TEX root = ../main.tex
+\chapter{Numerical results}
+\label{ch:results}
+
+We test the estimator \eqref{eq:estimator} on three benchmarks from
+\textcite{dehghan2012} and \textcite{zienkiewicz2005}.
+
+\section{Convergence}
+\Cref{fig:convergence} shows the error against degrees of freedom and
+\cref{tab:rates} the observed rates.
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.7\linewidth]{figures/convergence.png}
+  \caption{Error against degrees of freedom.}
+  \label{fig:convergence}
+\end{figure}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Observed convergence rates.}
+  \label{tab:rates}
+  \begin{tabular}{l S[table-format=1.2] S[table-format=1.2] S[table-format=3.0]}
+    \toprule
+    Benchmark & {Uniform} & {Adaptive} & {Saving (\si{\percent})} \\
+    \midrule
+    L-shape         & 0.33 & 0.50 & 64 \\
+    Heated cavity   & 0.41 & 0.49 & 52 \\
+    Boundary layer  & 0.25 & 0.48 & 70 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+\lipsum[26-60]
+
+\section{Spectra}
+\Cref{fig:spectrum} shows the eigenvalue spectrum of the preconditioned
+system \parencite{elman2014,saad2003}.
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.7\linewidth]{figures/spectrum.png}
+  \caption{Spectrum of the preconditioned operator.}
+  \label{fig:spectrum}
+\end{figure}
+\lipsum[61-100]
