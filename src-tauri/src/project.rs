@@ -73,13 +73,34 @@ pub fn resolve_in(root: &Path, rel: &str) -> Result<PathBuf> {
         return Err(Error::msg("Missing path"));
     }
     let rel_path = Path::new(rel);
-    for component in rel_path.components() {
+    for (i, component) in rel_path.components().enumerate() {
         match component {
+            // Git's own folder is off limits: a hook written there would run
+            // on the next save. So is Overleafy's build folder.
+            Component::Normal(name) if i == 0 && (name == ".git" || name == ".overleafy") => {
+                return Err(Error::msg(format!("{rel} is not part of the project's files")));
+            }
             Component::Normal(_) | Component::CurDir => {}
             _ => return Err(Error::msg(format!("Path escapes the project: {rel}"))),
         }
     }
-    Ok(root.join(rel_path))
+    let abs = root.join(rel_path);
+    // A symlink inside the project must not lead outside it.
+    if let Ok(canonical_root) = std::fs::canonicalize(root) {
+        let mut existing = abs.as_path();
+        while !existing.exists() {
+            match existing.parent() {
+                Some(parent) => existing = parent,
+                None => break,
+            }
+        }
+        if let Ok(real) = std::fs::canonicalize(existing) {
+            if !real.starts_with(&canonical_root) {
+                return Err(Error::msg(format!("{rel} points outside the project")));
+            }
+        }
+    }
+    Ok(abs)
 }
 
 pub fn list_files(root: &Path) -> Result<Vec<String>> {
@@ -331,6 +352,24 @@ mod tests {
         assert!(resolve_in(root, "a/../../b").is_err());
         assert!(resolve_in(root, "/etc/passwd").is_err());
         assert!(resolve_in(root, "").is_err());
+        assert!(resolve_in(root, ".git/hooks/post-commit").is_err());
+        assert!(resolve_in(root, ".overleafy/project.json").is_err());
+        assert!(resolve_in(root, "chapters/.gitkeep").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlinks_out_of_the_project() {
+        let dir = std::env::temp_dir().join(format!("overleafy-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("p/inner")).unwrap();
+        std::os::unix::fs::symlink("/etc", dir.join("p/etc")).unwrap();
+        std::os::unix::fs::symlink(dir.join("p/inner"), dir.join("p/alias")).unwrap();
+        let root = dir.join("p");
+        assert!(resolve_in(&root, "etc/hostname").is_err());
+        assert!(resolve_in(&root, "etc/new-file").is_err());
+        assert!(resolve_in(&root, "alias/a.tex").is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -77,6 +77,10 @@ async fn open_root(state: &AppState, root: &Path) -> Result<Project> {
         return Err(Error::msg("Choose a project folder, not your whole home folder"));
     }
     project::ensure_gitignore(&root)?;
+    // A folder with no LaTeX yet gets the starter document.
+    if !project::list_files(&root)?.iter().any(|f| f.ends_with(".tex")) {
+        std::fs::write(root.join("main.tex"), project::TEMPLATE.replace("{{title}}", &project::name_of(&root)))?;
+    }
     git::ensure_repo(&root).await?;
     let files = project::list_files(&root)?;
     let settings = project::load_settings(&root, &files);
@@ -293,6 +297,9 @@ pub async fn export_zip(state: State<'_, AppState>, dest: String, overwrite: boo
 #[tauri::command]
 pub fn write_file(state: State<'_, AppState>, path: String, content: String) -> Result<()> {
     let abs = project::resolve_in(&state.root()?, &path)?;
+    if abs.is_dir() {
+        return Err(Error::msg(format!("{path} is a folder")));
+    }
     if let Some(parent) = abs.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -379,6 +386,47 @@ pub async fn git_restore(state: State<'_, AppState>, hash: String) -> Result<Opt
 #[tauri::command]
 pub async fn git_push(state: State<'_, AppState>) -> Result<String> {
     git::push(&state.root()?).await
+}
+
+#[tauri::command]
+pub async fn git_set_remote(state: State<'_, AppState>, url: String) -> Result<()> {
+    let url = url.trim();
+    if !files::valid_clone_url(url) {
+        return Err(Error::msg("Use an https:// or git@ address, e.g. git@github.com:you/thesis.git"));
+    }
+    git::set_remote(&state.root()?, url).await
+}
+
+/// This machine's public SSH key, made on first use, to add to GitHub or
+/// GitLab so push and pull work without a password.
+#[tauri::command]
+pub async fn ssh_public_key() -> Result<String> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| Error::msg("No home folder"))?;
+    let ssh = home.join(".ssh");
+    for name in ["id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"] {
+        if let Ok(key) = std::fs::read_to_string(ssh.join(name)) {
+            return Ok(key.trim().to_string());
+        }
+    }
+    std::fs::create_dir_all(&ssh)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let host = std::fs::read_to_string("/etc/hostname").map(|h| h.trim().to_string()).unwrap_or_else(|_| "computer".into());
+    let key = ssh.join("id_ed25519");
+    let out = tokio::process::Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", &format!("overleafy@{host}"), "-f"])
+        .arg(&key)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .map_err(|e| Error::msg(format!("Could not run ssh-keygen (openssh): {e}")))?;
+    if !out.status.success() {
+        return Err(Error::msg(String::from_utf8_lossy(&out.stderr).trim().to_string()));
+    }
+    Ok(std::fs::read_to_string(ssh.join("id_ed25519.pub"))?.trim().to_string())
 }
 
 #[tauri::command]

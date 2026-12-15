@@ -63,6 +63,8 @@ fn main() {
             commands::git_restore,
             commands::git_push,
             commands::git_pull,
+            commands::git_set_remote,
+            commands::ssh_public_key,
             commands::system_status,
             commands::wifi_scan,
             commands::wifi_connect,
