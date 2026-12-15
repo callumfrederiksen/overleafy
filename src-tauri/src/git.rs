@@ -40,6 +40,14 @@ pub async fn run(root: &Path, args: &[&str]) -> Result<Output> {
         .args(args)
         .current_dir(root)
         .env("GIT_TERMINAL_PROMPT", "0")
+        // No terminal to answer prompts in: fail fast instead of hanging,
+        // and trust a host the first time (as a desktop Git client would).
+        .env(
+            "GIT_SSH_COMMAND",
+            std::env::var("GIT_SSH_COMMAND")
+                .unwrap_or_else(|_| "ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new".into()),
+        )
+        .stdin(std::process::Stdio::null())
         .output()
         .await
         .map_err(|e| Error::msg(format!("Could not run git: {e}")))?;
@@ -181,6 +189,26 @@ pub async fn push(root: &Path) -> Result<String> {
 pub async fn pull(root: &Path) -> Result<String> {
     let out = check(root, &["pull", "--ff-only"]).await?;
     Ok(format!("{}{}", out.stdout, out.stderr).trim().to_string())
+}
+
+/// Clones a URL into `dest` (which must not exist). `ext::` and `file://`
+/// transports are refused by the caller and disabled here as well.
+pub async fn clone(url: &str, dest: &Path) -> Result<()> {
+    let parent = dest.parent().ok_or_else(|| Error::msg("Bad destination"))?;
+    let dest_str = dest.to_string_lossy().into_owned();
+    let result = check(parent, &["-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never", "clone", "--", url, &dest_str]).await;
+    if let Err(e) = result {
+        let _ = std::fs::remove_dir_all(dest);
+        let hint = if e.0.contains("Could not resolve host") || e.0.contains("unable to access") {
+            "No network connection. Connect to Wi-Fi (Ctrl+K, Wi-Fi) and try again."
+        } else if e.0.contains("Permission denied (publickey)") || e.0.contains("Authentication failed") || e.0.contains("terminal prompts disabled") {
+            "Not allowed to clone it. For a private repository, use its SSH address (git@...) and add this machine's SSH key to your account."
+        } else {
+            ""
+        };
+        return Err(Error::msg(if hint.is_empty() { e.0 } else { format!("{hint}\n\n{}", e.0) }));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
