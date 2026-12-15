@@ -313,7 +313,8 @@ pub fn write_file(state: State<'_, AppState>, path: String, content: String) -> 
         "{}.overleafy-tmp",
         abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     ));
-    std::fs::write(&tmp, content)?;
+    let existing = std::fs::read(&abs).ok();
+    std::fs::write(&tmp, text::keep_style(existing.as_deref(), &content))?;
     std::fs::rename(&tmp, &abs)?;
     Ok(())
 }

@@ -156,3 +156,13 @@ test("push without a remote says what to do", async () => {
   await call("gitSetRemote", { url: "https://example.invalid/me/paper.git" });
   await call("gitSetRemote", { url: "https://example.invalid/me/paper2.git" });
 });
+
+test("keeps Windows line endings and a byte-order mark when saving", async () => {
+  const { root } = await call("createProject", { name: "Windows" });
+  writeFileSync(path.join(root, "crlf.tex"), "﻿a\r\nb\r\n");
+  await call("writeFile", { path: "crlf.tex", content: "a\nb\nc\n" });
+  assert.equal(readFileSync(path.join(root, "crlf.tex"), "utf8"), "﻿a\r\nb\r\nc\r\n");
+  await call("writeFile", { path: "unix.tex", content: "x\n" });
+  await call("writeFile", { path: "unix.tex", content: "x\ny\n" });
+  assert.equal(readFileSync(path.join(root, "unix.tex"), "utf8"), "x\ny\n");
+});

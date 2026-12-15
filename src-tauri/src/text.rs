@@ -20,6 +20,33 @@ pub fn decode(path: &str, bytes: &[u8]) -> Result<String> {
     }
 }
 
+/// Text to write over a file, in the style the file already has: Windows
+/// line endings and a byte-order mark are kept, so saving a file made on
+/// Windows changes only the lines that were edited (and its Git diff stays
+/// small). The editor works in plain \n.
+pub fn keep_style(existing: Option<&[u8]>, content: &str) -> Vec<u8> {
+    let Some(old) = existing else { return content.as_bytes().to_vec() };
+    // Judged by the first line ending, as editors do.
+    let crlf = matches!(old.iter().position(|&b| b == b'\n'), Some(i) if i > 0 && old[i - 1] == b'\r');
+    let mut out = Vec::with_capacity(content.len() + 64);
+    if old.starts_with(BOM) {
+        out.extend_from_slice(BOM);
+    }
+    if crlf {
+        let mut prev = 0u8;
+        for &b in content.as_bytes() {
+            if b == b'\n' && prev != b'\r' {
+                out.push(b'\r');
+            }
+            out.push(b);
+            prev = b;
+        }
+    } else {
+        out.extend_from_slice(content.as_bytes());
+    }
+    out
+}
+
 fn looks_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(8192).any(|&b| b == 0)
 }
@@ -50,6 +77,16 @@ pub fn from_windows_1252(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_windows_line_endings_and_bom() {
+        assert_eq!(keep_style(Some(b"a\r\nb\r\n"), "a\nb\nc\n"), b"a\r\nb\r\nc\r\n");
+        assert_eq!(keep_style(Some(b"a\nb\n"), "a\nb\n"), b"a\nb\n");
+        assert_eq!(keep_style(None, "x\n"), b"x\n");
+        assert_eq!(keep_style(Some(b"\xEF\xBB\xBFa\r\n"), "a\n"), b"\xEF\xBB\xBFa\r\n");
+        // Already-CRLF text is not doubled.
+        assert_eq!(keep_style(Some(b"a\r\n"), "a\r\nb\n"), b"a\r\nb\r\n");
+    }
 
     #[test]
     fn decodes_utf8_and_strips_the_bom() {

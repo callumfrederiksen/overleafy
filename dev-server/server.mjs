@@ -561,9 +561,19 @@ async function writeFile({ path: rel, content }) {
   await fs.mkdir(path.dirname(abs), { recursive: true });
   // Write then rename, so a compile never reads a half-written file.
   const tmp = `${abs}.overleafy-tmp`;
-  await fs.writeFile(tmp, String(content));
+  await fs.writeFile(tmp, keepStyle(existsSync(abs) ? await fs.readFile(abs) : null, String(content)));
   await fs.rename(tmp, abs);
   return null;
+}
+
+/** Keeps a file's Windows line endings and byte-order mark when saving it. */
+function keepStyle(old, content) {
+  if (!old) return content;
+  const first = old.indexOf(10);
+  const crlf = first > 0 && old[first - 1] === 13;
+  const bom = old[0] === 0xef && old[1] === 0xbb && old[2] === 0xbf;
+  const body = crlf ? content.replace(/\r?\n/g, "\r\n") : content;
+  return bom ? `\ufeff${body}` : body;
 }
 
 // ---------- compile ----------
