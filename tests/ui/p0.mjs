@@ -57,6 +57,8 @@ await new Promise((resolve) => vite.stdout.on("data", (d) => String(d).includes(
 const results = [];
 let page;
 async function step(name, fn) {
+  // UPTO=n runs only the first n steps (for debugging one journey).
+  if (process.env.UPTO && results.length >= Number(process.env.UPTO)) return;
   const started = Date.now();
   try {
     await fn();
@@ -64,8 +66,13 @@ async function step(name, fn) {
     console.log(`ok   ${name}`);
   } catch (error) {
     results.push({ name, ok: false, error: error.message });
-    console.log(`FAIL ${name}: ${error.message}`);
+    const shown = await page
+      ?.eval("[...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')")
+      .catch(() => "");
+    console.log(`FAIL ${name}: ${error.message}${shown ? `\n     on screen: ${shown}` : ""}`);
     await page?.shot(path.join(out, `fail-${results.length}.png`)).catch(() => {});
+    // Close whatever was left open, so one failure does not fail every later step.
+    for (let i = 0; i < 3; i++) await page?.key("Escape").catch(() => {});
   }
 }
 const flash = () => page.text(".session-flash");
@@ -223,8 +230,9 @@ try {
   await step("a runaway compile is stopped and explained", async () => {
     await page.key("Ctrl+Tab");
     await page.waitFor("document.querySelector('.tab[aria-selected=true]')?.textContent.includes('report.tex')");
-    await page.key("Ctrl+End");
-    await page.type("\n\\def\\loopforever{\\loopforever}\\loopforever\n");
+    // At the top: after \end{document} TeX never reads it.
+    await page.key("Ctrl+Home");
+    await page.type("\\def\\loopforever{\\loopforever}\\loopforever\n");
     await page.waitFor("(document.querySelector('.compile-status')?.textContent ?? '').includes('Ctrl+Shift+Enter stops')", 20000, "long-compile hint");
     await page.key("Ctrl+Shift+Enter");
     await page.waitFor("(document.querySelector('.compile-status')?.textContent ?? '') === 'Stopped'", 10000, "stopped");
@@ -301,6 +309,7 @@ try {
     // Docker gone; nothing to clean.
   }
   if (!process.env.KEEP) rmSync(dir, { recursive: true, force: true });
+  else console.log(`kept ${dir}`);
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);
   process.exitCode = failed.length ? 1 : 0;

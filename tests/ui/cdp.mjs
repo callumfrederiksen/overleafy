@@ -117,6 +117,9 @@ export async function launch(url, { width = 1440, height = 900 } = {}) {
       const parts = chord.split(/\+(?!$)/);
       const key = parts.pop();
       const mods = new Set(parts);
+      // On macOS the editor's shortcuts use Cmd where Linux uses Ctrl (and
+      // the app accepts either), so send Cmd there.
+      if (process.platform === "darwin" && mods.delete("Ctrl")) mods.add("Meta");
       const modifiers = (mods.has("Alt") ? 1 : 0) | (mods.has("Ctrl") ? 2 : 0) | (mods.has("Meta") ? 4 : 0) | (mods.has("Shift") ? 8 : 0);
       let info = KEYS[key];
       if (!info) {
